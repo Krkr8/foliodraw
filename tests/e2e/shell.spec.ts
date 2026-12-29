@@ -1,4 +1,6 @@
+import { spawn } from "node:child_process";
 import { expect, test } from "@playwright/test";
+import electron from "electron";
 import { launchApp, tempDir } from "./app";
 
 test("draws on Excalidraw without internet", async () => {
@@ -38,7 +40,12 @@ test("remembers the window size", async () => {
 test("a second start gives way to the running app", async () => {
   const userData = await tempDir();
   const first = await launchApp({ userData });
-  await expect(launchApp({ userData })).rejects.toThrow();
+  const second = spawn(electron as unknown as string, ["."], {
+    env: { ...process.env, FOLIODRAW_TEST: "1", FOLIODRAW_USER_DATA: userData },
+    stdio: "ignore",
+  });
+  const code = await new Promise((done) => second.once("exit", done));
+  expect(code).toBe(0);
   expect(await first.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(1);
   await first.close();
 });
