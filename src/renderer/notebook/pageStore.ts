@@ -61,7 +61,12 @@ export interface PageStore<S extends PageSession = PageSession> {
 
 /** With 10,000 strokes on the canvas drawing is smooth, with 30,000 it stops. */
 const MOST_SHAPES = 8000;
+/** Pages out of reach leave earlier: Excalidraw keeps a bitmap of every stroke it has drawn. */
+const KEPT_SHAPES = 4000;
 const MOST_PAGES = 60;
+/** After this many shapes left, Excalidraw is made to forget them; later if there's something to undo. */
+const FORGET_AFTER = 10_000;
+const FORGET_UNDO_AFTER = 40_000;
 /** Loaded on each side of the view. */
 const NEIGHBORS = 2;
 const SYNC_MS = 200;
@@ -101,6 +106,8 @@ export function createPageStore<S extends PageSession>({
   const sizes = new Map<string, number>();
   /** Pages undo could change. */
   const undoable = new Set<string>();
+  /** How many shapes left the canvas, but not Excalidraw's memory. */
+  let leftovers = 0;
   let tooMuch = false;
   let closed = false;
 
@@ -299,7 +306,10 @@ export function createPageStore<S extends PageSession>({
     put(
       onCanvas().filter(({ id }) => {
         const leaves = ids.includes(known.get(id)?.pageId ?? "");
-        if (leaves) known.delete(id);
+        if (leaves) {
+          known.delete(id);
+          leftovers++;
+        }
         return !leaves;
       }),
     );
@@ -308,6 +318,23 @@ export function createPageStore<S extends PageSession>({
       pages.delete(id);
       session.detach(canvas);
     }
+  };
+
+  /**
+   * Excalidraw's undo keeps a copy of every shape that ever was on the canvas,
+   * which takes memory and makes each change slower. Only starting over
+   * empties that. Everything is put back at once, so nobody sees it.
+   */
+  const forgetLeftovers = () => {
+    if (leftovers < (undoable.size ? FORGET_UNDO_AFTER : FORGET_AFTER)) return;
+    const state = api.getAppState();
+    if (isHeld(state) || state.editingTextElement || state.openDialog) return;
+    sync();
+    const elements = onCanvas();
+    api.resetScene();
+    undoable.clear();
+    put(elements, CaptureUpdateAction.NEVER, state);
+    leftovers = 0;
   };
 
   // --- Which pages ---
@@ -337,14 +364,14 @@ export function createPageStore<S extends PageSession>({
     if (!view) return;
     let shapes = known.size;
     let count = pages.size;
-    if (shapes <= MOST_SHAPES && count <= MOST_PAGES) return;
+    if (shapes <= KEPT_SHAPES && count <= MOST_PAGES) return;
     const { middle, wanted, distance } = around(view);
     const selected = selectedPages();
     // First pages out of reach that undo doesn't need, then the others out of reach, then those in view. The farthest go first.
     const rank = (id: string) => (wanted.includes(id) ? 2 : undoable.has(id) || selected.has(id) ? 1 : 0);
     const leaving: string[] = [];
     for (const id of [...pages.keys()].filter((id) => id !== middle).sort((a, b) => rank(a) - rank(b) || distance(b) - distance(a))) {
-      if (shapes <= MOST_SHAPES && count <= MOST_PAGES) break;
+      if (shapes <= (rank(id) ? MOST_SHAPES : KEPT_SHAPES) && count <= MOST_PAGES) break;
       leaving.push(id);
       shapes -= sizes.get(id)!;
       count--;
@@ -398,7 +425,9 @@ export function createPageStore<S extends PageSession>({
     } finally {
       loading = false;
     }
-    if (!closed) sync();
+    if (closed) return;
+    sync();
+    forgetLeftovers();
   };
   const show = (next: View) => {
     view = next;
