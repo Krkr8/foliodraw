@@ -1,0 +1,23 @@
+appId: io.github.krkr8.foliodraw
+productName: FolioDraw
+directories: { output: dist, buildResources: build }
+files: ["out/**/*", "package.json", "LICENSE"]
+npmRebuild: false
+electronLanguages: [en-US, ar]
+extraMetadata: { name: foliodraw }
+linux:
+  syncDesktopName: true
+  target: [AppImage]
+  executableName: foliodraw
+  category: Graphics
+  icon: build/icon.png
+  synopsis: Whiteboards, notebook pages and PDFs in one app
+appImage: { artifactName: "FolioDraw-${version}-x86_64.AppImage" }
+win:
+  target: [nsis]
+  icon: build/icon.png
+nsis:
+  oneClick: true
+  perMachine: false
+  artifactName: "FolioDraw-${version}-x64-setup.exe"
+publish: null
