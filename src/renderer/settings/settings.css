@@ -23,6 +23,10 @@
   margin: 0;
   accent-color: var(--ui-accent);
 }
+.settings input[type="range"] {
+  width: 200px;
+  height: 40px;
+}
 .setting small {
   display: block;
   color: var(--ui-muted);

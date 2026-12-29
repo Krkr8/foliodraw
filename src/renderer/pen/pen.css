@@ -27,3 +27,14 @@
   background: var(--ui-accent);
   color: var(--ui-on-accent);
 }
+.eraser-ring {
+  position: fixed;
+  z-index: 3;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  border: 1.5px solid var(--ui-muted);
+  border-radius: 50%;
+  background: rgb(128 128 128 / 0.12);
+  pointer-events: none;
+}
