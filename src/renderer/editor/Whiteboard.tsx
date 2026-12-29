@@ -6,13 +6,15 @@ import { keepDeleted } from "../../shared/keepDeleted";
 import type { PageFile } from "../../shared/types";
 import { restoreVersion } from "../../shared/restoreVersion";
 import { HistoryDialog } from "../history/HistoryDialog";
-import { HistoryIcon } from "../icons";
+import { ExportIcon, HistoryIcon } from "../icons";
 import { HoldEraser } from "../pen/HoldEraser";
 import { attachPenInput } from "../pen/penInput";
 import { rememberedPen, rememberPen } from "../pen/rememberPen";
 import { currentSettings, useSettings } from "../settings/useSettings";
 import { chooseTheme, currentTheme } from "../theme";
+import { ExportDialog } from "./ExportDialog";
 import { ImageStore } from "./images";
+import { loadLibrary, saveLibrary } from "./library";
 import { setOpenBoard } from "./openBoard";
 import { createSaver, type SaveState } from "./saver";
 import "./editor.css";
@@ -68,6 +70,7 @@ function Board({ path, loaded }: { path: string; loaded: PageFile }) {
   const { eraserSide } = useSettings();
   const host = useRef<HTMLDivElement>(null);
   const [showHistory, setShowHistory] = useState(false);
+  const [showExport, setShowExport] = useState(false);
   const current = useRef({ path, api });
   current.current = { path, api };
 
@@ -91,7 +94,7 @@ function Board({ path, loaded }: { path: string; loaded: PageFile }) {
     return {
       saver,
       images,
-      initialData: { elements, appState: { ...loaded.appState, ...rememberedPen(), theme: currentTheme() }, scrollToContent: true } satisfies ExcalidrawInitialDataState,
+      initialData: { elements, appState: { ...loaded.appState, ...rememberedPen(), theme: currentTheme() }, libraryItems: loadLibrary(), scrollToContent: true } satisfies ExcalidrawInitialDataState,
       changed(elements: readonly ExcalidrawElement[], background: string) {
         const now = fingerprint(elements, background);
         if (now === seen) return;
@@ -165,16 +168,24 @@ function Board({ path, loaded }: { path: string; loaded: PageFile }) {
         onChange={(elements, appState) => {
           chooseTheme(appState.theme);
           rememberPen(appState);
+          if (appState.openDialog?.name === "imageExport") {
+            // Excalidraw's shortcut for its own export, which leaves out the Arabic font.
+            api?.updateScene({ appState: { openDialog: null } });
+            setShowExport(true);
+          }
           if (!appState.isLoading) board.changed(elements, appState.viewBackgroundColor);
         }}
+        onLibraryChange={saveLibrary}
         // Shortcuts work right away, without clicking the canvas first.
         handleKeyboardGlobally
         autoFocus
         // The vault takes care of opening and saving.
-        UIOptions={{ canvasActions: { loadScene: false, export: false, saveToActiveFile: false } }}
+        UIOptions={{ canvasActions: { loadScene: false, export: false, saveToActiveFile: false, saveAsImage: false } }}
       >
         <MainMenu>
-          <MainMenu.DefaultItems.SaveAsImage />
+          <MainMenu.Item icon={<ExportIcon />} shortcut="Ctrl+Shift+E" onSelect={() => setShowExport(true)}>
+            Export…
+          </MainMenu.Item>
           <MainMenu.DefaultItems.SearchMenu />
           <MainMenu.Item icon={<HistoryIcon />} onSelect={() => setShowHistory(true)}>Version history</MainMenu.Item>
           <MainMenu.DefaultItems.Help />
@@ -185,6 +196,7 @@ function Board({ path, loaded }: { path: string; loaded: PageFile }) {
         </MainMenu>
       </Excalidraw>
       {api && <HoldEraser api={api} side={eraserSide} />}
+      {showExport && api && <ExportDialog api={api} name={path.split("/").at(-1)!.replace(/\.folio$/, "")} onClose={() => setShowExport(false)} />}
       {showHistory && (
         <HistoryDialog
           pageId={loaded.folio.id}

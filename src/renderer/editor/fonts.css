@@ -1,0 +1,14 @@
+/*
+ * Excalidraw's handwriting fonts have no Arabic letters. These rules add them
+ * under the same names, so texts keep Excalidraw's own font setting.
+ */
+@font-face {
+  font-family: Excalifont;
+  src: url("@fontsource/playpen-sans-arabic/files/playpen-sans-arabic-arabic-400-normal.woff2") format("woff2");
+  unicode-range: U+600-6FF, U+750-77F, U+FB50-FDFF, U+FE70-FEFF;
+}
+@font-face {
+  font-family: Virgil;
+  src: url("@fontsource/playpen-sans-arabic/files/playpen-sans-arabic-arabic-400-normal.woff2") format("woff2");
+  unicode-range: U+600-6FF, U+750-77F, U+FB50-FDFF, U+FE70-FEFF;
+}

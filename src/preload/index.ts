@@ -28,6 +28,11 @@ const bridge: FolioBridge = {
         () => ipcRenderer.send("window:saved", false),
       );
     }),
+  saveAs: ask("saveAs"),
+  library: {
+    get: ask("library:get"),
+    set: ask("library:set"),
+  },
   settings: {
     get: ask("settings:get"),
     set: ask("settings:set"),

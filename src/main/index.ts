@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { APP_ORIGIN, registerAppScheme, serveApp } from "./appProtocol";
 import { guardClose } from "./closeGuard";
 import { registerIpc } from "./ipc";
+import { LibraryStore } from "./library";
 import { SettingsStore } from "./settings";
 import { Updater } from "./update/updater";
 import { VaultHolder } from "./vault/holder";
@@ -71,7 +72,8 @@ if (!app.requestSingleInstanceLock()) {
       (status) => window?.webContents.send("update:changed", status),
     );
     const vaults = new VaultHolder(settings, (paths) => window?.webContents.send("vault:changed", paths));
-    registerIpc({ settings, updater, vaults });
+    const library = new LibraryStore(join(app.getPath("userData"), "library.json"));
+    registerIpc({ settings, library, updater, vaults });
     createWindow();
     updater.start();
     // Lets tool/test-update.mjs see which version came back after an update.

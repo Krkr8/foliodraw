@@ -1,8 +1,10 @@
 import { app, BrowserWindow, dialog, ipcMain } from "electron";
-import { join } from "node:path";
+import { basename, dirname, extname, join } from "node:path";
 import type { Settings } from "../shared/settings";
+import type { LibraryStore } from "./library";
 import type { SettingsStore, StoredSettings } from "./settings";
 import type { Updater } from "./update/updater";
+import { writeAtomic } from "./vault/atomicWrite";
 import type { VaultHolder } from "./vault/holder";
 
 /** Answers with the value or the error's message; the preload script unpacks it. */
@@ -16,10 +18,27 @@ function handle<Args extends unknown[]>(channel: string, action: (...args: Args)
   });
 }
 
-export function registerIpc({ settings, updater, vaults }: { settings: SettingsStore; updater: Updater; vaults: VaultHolder }) {
+export function registerIpc({ settings, library, updater, vaults }: { settings: SettingsStore; library: LibraryStore; updater: Updater; vaults: VaultHolder }) {
   const visible = ({ deviceId: _id, vault: _vault, recent: _recent, ...rest }: StoredSettings): Settings => rest;
 
   handle("version", () => app.getVersion());
+
+  let exportFolder = app.getPath("documents");
+  handle("saveAs", async (name: string, bytes: Uint8Array) => {
+    const window = BrowserWindow.getAllWindows()[0]!;
+    const extension = extname(name).slice(1);
+    const { canceled, filePath } = await dialog.showSaveDialog(window, {
+      defaultPath: join(exportFolder, basename(name)),
+      filters: [{ name: extension.toUpperCase(), extensions: [extension] }],
+    });
+    if (canceled || !filePath) return false;
+    await writeAtomic(filePath, bytes);
+    exportFolder = dirname(filePath);
+    return true;
+  });
+
+  handle("library:get", () => library.get());
+  handle("library:set", (items: unknown[]) => library.set(items));
 
   handle("settings:get", () => visible(settings.get()));
   handle("settings:set", (changes: Partial<Settings>) => visible(settings.set(changes)));
