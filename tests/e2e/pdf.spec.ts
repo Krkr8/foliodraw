@@ -130,7 +130,6 @@ test("a long notebook keeps its order, everything that's on its pages, and says 
   const dialog = launched.page.getByRole("dialog", { name: "Export" });
   const seen = expect(dialog).toContainText("Page 30 can't be read, so it's empty in the PDF.", { timeout: 15_000 }).then(() => dialog.getByRole("button", { name: "Close" }).click());
   const [file] = await Promise.all([exportAs(launched, "PDF"), seen]);
-  if (process.env.KEEP_PDF) await writeFile(process.env.KEEP_PDF, file);
   const pdf = await readPdf(file);
   expect(pdf.sizes).toHaveLength(45);
   expect(pdf.text).toEqual(pages.map((_, i) => (i === 29 ? "" : `Number ${i + 1}Part`)));
@@ -151,6 +150,20 @@ test("each page is printed on exactly one page, whatever its size", async () => 
     expect(Math.abs(pdf.sizes[i]![0] - width * 0.75)).toBeLessThanOrEqual(1);
     expect(Math.abs(pdf.sizes[i]![1] - height * 0.75)).toBeLessThanOrEqual(1);
   }
+  await launched.close();
+});
+
+test("dots are filled shapes, because Edge doesn't show lines without a length", async () => {
+  const launched = await launchApp({ notebook: 1 });
+  await launched.page.evaluate(() => window.folio.vault.changeNotebook("Test.folio", { paper: "dots" }).then(() => dispatchEvent(new Event("focus"))));
+  await expect(async () => expect((await exportAs(launched, "SVG image")).toString()).toContain("#a9b6d0")).toPass();
+  const svg = (await exportAs(launched, "SVG image")).toString();
+  const [dots] = svg.match(/<path [^>]*#a9b6d0[^>]*>/)!;
+  expect(dots).toContain('fill="#a9b6d0"');
+  expect(dots).not.toContain("stroke");
+  expect(dots.match(/M/g)!.length).toBeGreaterThan(2000);
+  const pdf = await exportAs(launched, "PDF");
+  expect(pdf.length).toBeLessThan(100_000);
   await launched.close();
 });
 

@@ -102,8 +102,10 @@ function paperOf(size: PageSize, style: PaperStyle, side: Side, { x, y }: { x: n
   const group = add("g", { transform: `translate(${x} ${y})`, fill: "none" }) as SVGGElement;
   group.append(add("rect", { width, height, fill: PAPER_COLORS.page }));
   if (style === "dots") {
-    const dots = across.flatMap((y) => down.map((x) => `M${short(x)} ${short(y)}h0`));
-    group.append(add("path", { d: dots.join(""), stroke: PAPER_COLORS.dot, "stroke-width": 2, "stroke-linecap": "round" }));
+    // Ten corners look round at this size. Edge shows no lines without a length, which would be shorter.
+    const corners = Array.from({ length: 10 }, (_, i) => [Math.cos((i * Math.PI) / 5), Math.sin((i * Math.PI) / 5)] as const);
+    const dots = across.flatMap((y) => down.map((x) => `M${corners.map(([right, below]) => `${Math.round((x + right) * 100)},${Math.round((y + below) * 100)}`).join("L")}Z`));
+    group.append(add("path", { d: dots.join(""), fill: PAPER_COLORS.dot, transform: "scale(0.01)" }));
   } else if (across.length) {
     const lines = [...across.map((y) => `M0 ${short(y)}H${width}`), ...down.map((x) => `M${short(x)} 0V${height}`)];
     group.append(add("path", { d: lines.join(""), stroke: PAPER_COLORS.line, "stroke-width": 0.8 }));
