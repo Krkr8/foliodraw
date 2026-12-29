@@ -53,3 +53,9 @@ In-app updates check this by themselves, along with the list's signature. [How u
 ## Where your files are
 
 Your whiteboards are in the folder you chose at the first start, by default `Documents/FolioDraw`. Settings are in `%APPDATA%\FolioDraw` on Windows and `~/.config/FolioDraw` on Linux. Updating or removing FolioDraw doesn't touch your whiteboards.
+
+### With a sync program
+
+You can keep that folder in Syncthing, OneDrive, Dropbox or similar. FolioDraw notices when a file changes while a whiteboard is open and combines both versions; the other version also goes into the whiteboard's history.
+
+There's one known limit: if the other program changes a whiteboard's file in the same millisecond in which FolioDraw saves that whiteboard, its change is overwritten. What you draw in FolioDraw isn't affected. To be safe, don't draw on the same whiteboard on two computers at once.
