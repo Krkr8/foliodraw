@@ -12,7 +12,9 @@ import { chooseTheme, currentTheme } from "../theme";
 import { ExportDialog } from "./ExportDialog";
 import type { ExportSource } from "./exporting";
 import { loadLibrary, saveLibrary } from "./library";
+import { StickyNotes } from "./StickyNotes";
 import type { Session } from "./sessions";
+import type { Area } from "./stickyNote";
 import "./editor.css";
 
 interface Props {
@@ -28,13 +30,15 @@ interface Props {
   hasBackground: boolean;
   /** More entries for the main menu. */
   menu?: ReactNode;
+  /** Where a new sticky note may go, in canvas units; everywhere without it. */
+  noteArea?(): Area | null;
   /** Lies behind the canvas. */
   behind?: ReactNode;
   children?: ReactNode;
 }
 
 /** Excalidraw with everything FolioDraw adds to it, for whiteboards and notebooks. */
-export function Board({ start, onReady, onChange, exportSource, page, hasBackground, menu, behind, children }: Props) {
+export function Board({ start, onReady, onChange, exportSource, page, hasBackground, menu, noteArea, behind, children }: Props) {
   const [api, setApi] = useState<ExcalidrawImperativeAPI | null>(null);
   /** Excalidraw sets itself up with the start data first; before that, it would replace what's put on it. */
   const [ready, setReady] = useState(false);
@@ -100,6 +104,7 @@ export function Board({ start, onReady, onChange, exportSource, page, hasBackgro
         </MainMenu>
       </Excalidraw>
       {children}
+      {api && ready && <StickyNotes api={api} area={() => noteArea?.() ?? null} />}
       {api && <HoldEraser api={api} side={eraserSide} />}
       {exporting && <ExportDialog source={exporting} onClose={() => setExporting(undefined)} />}
       {historyOf && (

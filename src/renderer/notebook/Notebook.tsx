@@ -392,6 +392,7 @@ export function Notebook({ path, opened, onNotice }: Props) {
         return notebookSource(now.current);
       }}
       page={() => board.current?.store.session(now.current.page)}
+      noteArea={() => board.current?.store.slots.find(({ id }) => id === now.current.page) ?? null}
       onReady={onReady}
       onChange={(elements, state) => {
         if (board.current?.store.changed(elements, state)) looked(state);
