@@ -20,6 +20,8 @@ async function stored(docPath: () => string, fileId: string): Promise<PdfSource>
 export interface PdfPages {
   /** Rejects with `UnusablePdf` if it's the whole file that can't be read, not only this page. */
   draw(place: PdfPlace, region: Region, signal: AbortSignal): Promise<ImageBitmap>;
+  /** How many pages one of the document's PDFs has. */
+  count(fileId: string): Promise<number>;
   close(): void;
 }
 
@@ -30,10 +32,14 @@ export function createPdfPages(docPath: () => string): PdfPages {
     if (files.get(id) === file) files.delete(id);
     file.then((opened) => opened.close(), () => {});
   };
+  const open = (id: string) => {
+    const file = files.get(id) ?? stored(docPath, id).then(openPdf);
+    files.set(id, file);
+    return file;
+  };
   return {
     async draw({ file: id, page }, region, signal) {
-      const file = files.get(id) ?? stored(docPath, id).then(openPdf);
-      files.set(id, file);
+      const file = open(id);
       try {
         const opened = await file;
         signal.throwIfAborted();
@@ -42,6 +48,15 @@ export function createPdfPages(docPath: () => string): PdfPages {
         if (signal.aborted || !(await file.then((opened) => opened.isBroken(), () => true))) throw error;
         forget(id, file);
         throw new UnusablePdf("It can't be read.");
+      }
+    },
+    async count(id) {
+      const file = open(id);
+      try {
+        return (await file).pageCount;
+      } catch (error) {
+        forget(id, file);
+        throw error;
       }
     },
     close() {

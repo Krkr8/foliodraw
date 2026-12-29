@@ -609,11 +609,16 @@ export class Vault {
     return { mime, bytes: new Uint8Array(await readFile(join(this.locate(docPath), "assets", name))) };
   }
 
-  /** Part of a file, for those that are too large to read at once. */
-  async readAssetPart(docPath: string, fileId: string, from: number, to: number): Promise<AssetPart> {
+  /** Where a file of a document is, for reading. */
+  async assetPath(docPath: string, fileId: string): Promise<string> {
     const name = await this.findAsset(docPath, fileId);
     if (!name) throw new Error("That file is missing");
-    const file = await open(join(this.locate(docPath), "assets", name), "r");
+    return join(this.locate(docPath), "assets", name);
+  }
+
+  /** Part of a file, for those that are too large to read at once. */
+  async readAssetPart(docPath: string, fileId: string, from: number, to: number): Promise<AssetPart> {
+    const file = await open(await this.assetPath(docPath, fileId), "r");
     try {
       const { size } = await file.stat();
       const bytes = new Uint8Array(Math.max(0, Math.min(to, size) - from));

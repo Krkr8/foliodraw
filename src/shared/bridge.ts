@@ -10,6 +10,7 @@ import type {
   PageChange,
   PageFile,
   PageSize,
+  PdfPlace,
   PaperStyle,
   SaveResult,
   Side,
@@ -27,6 +28,19 @@ export interface PrintPage {
   size: PageSize;
 }
 
+/** A page of the PDF to make: one of a PDF in the document, one that was printed, or what was printed over the other. */
+export interface FinalPdfPage {
+  /** `of` is how many pages that PDF has. */
+  pdf?: PdfPlace & { of: number };
+  printed: boolean;
+}
+
+/** A PDF that's ready. It waits on the disk until `saveAs` takes it. */
+export interface FinishedPdf {
+  id: string;
+  size: number;
+}
+
 /** What the interface can ask of the main process, as `window.folio`. */
 export interface FolioBridge {
   /** True only in the end-to-end tests. */
@@ -35,12 +49,12 @@ export interface FolioBridge {
   /** Runs before the window closes. If it fails or takes long, the user is asked what to do. */
   onBeforeClose(save: () => Promise<void>): Unsubscribe;
   /** Asks where to save a file and saves it there; false if the user changes their mind. */
-  saveAs(name: string, bytes: Uint8Array): Promise<boolean>;
+  saveAs(name: string, content: Uint8Array | FinishedPdf): Promise<boolean>;
   pdf: {
     /** Makes a PDF with one page for each of these. All of them are in memory at once. */
     print(pages: PrintPage[]): Promise<Uint8Array>;
-    /** One PDF from everything that was printed for it. */
-    finish(parts: Uint8Array[], title: string): Promise<Uint8Array>;
+    /** One PDF from everything that was printed for it, in the same order; with `over`, also from the pages of a document's PDFs. */
+    finish(parts: Uint8Array[], title: string, over?: { docPath: string; pages: FinalPdfPage[] }): Promise<FinishedPdf>;
   };
   /** Excalidraw's shape library. */
   library: {

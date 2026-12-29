@@ -5,7 +5,7 @@ import { APP_ORIGIN, registerAppScheme, serveApp } from "./appProtocol";
 import { guardClose } from "./closeGuard";
 import { registerIpc } from "./ipc";
 import { LibraryStore } from "./library";
-import { stopPrinting } from "./pdf";
+import { removeFinished, stopPrinting } from "./pdf";
 import { SettingsStore } from "./settings";
 import { Updater } from "./update/updater";
 import { VaultHolder } from "./vault/holder";
@@ -72,6 +72,7 @@ if (!app.requestSingleInstanceLock()) {
     window?.focus();
   });
   app.on("window-all-closed", () => app.quit());
+  app.on("will-quit", removeFinished);
   void app.whenReady().then(() => {
     Menu.setApplicationMenu(null);
     serveApp(join(import.meta.dirname, "../renderer"));

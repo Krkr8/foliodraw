@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { renameSync } from "node:fs";
-import { open, rm } from "node:fs/promises";
+import { chmod, copyFile, open, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 
@@ -48,17 +48,41 @@ async function flushFolder(path: string): Promise<void> {
  * Replaces a file completely or not at all, even if the power goes out.
  * Throws `FileChanged` if `mayReplace` says no in the last moment.
  */
-export async function writeAtomic(path: string, data: string | Uint8Array, mayReplace?: () => boolean): Promise<void> {
-  // Not made from the file's own name, which may already be as long as names can be.
-  const temp = join(dirname(path), `.${randomBytes(8).toString("hex")}.tmp`);
-  try {
-    const file = await open(temp, "wx");
+export function writeAtomic(path: string, data: string | Uint8Array, mayReplace?: () => boolean): Promise<void> {
+  return replace(
+    path,
+    async (temp) => {
+      const file = await open(temp, "wx");
+      try {
+        await file.writeFile(data);
+        await file.sync();
+      } finally {
+        await file.close();
+      }
+    },
+    mayReplace,
+  );
+}
+
+/** The same with a copy of another file, without reading all of it into memory. */
+export function copyAtomic(from: string, path: string): Promise<void> {
+  return replace(path, async (temp) => {
+    await copyFile(from, temp);
+    await chmod(temp, 0o644);
+    const file = await open(temp, "r+");
     try {
-      await file.writeFile(data);
       await file.sync();
     } finally {
       await file.close();
     }
+  });
+}
+
+async function replace(path: string, write: (temp: string) => Promise<void>, mayReplace?: () => boolean): Promise<void> {
+  // Not made from the file's own name, which may already be as long as names can be.
+  const temp = join(dirname(path), `.${randomBytes(8).toString("hex")}.tmp`);
+  try {
+    await write(temp);
     await renameWithRetry(temp, path, mayReplace);
     await flushFolder(dirname(path));
   } catch (error) {

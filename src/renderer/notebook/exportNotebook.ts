@@ -1,13 +1,13 @@
 import { getCommonBounds } from "@excalidraw/excalidraw";
 import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import type { BinaryFiles } from "@excalidraw/excalidraw/types";
-import type { PrintPage } from "../../shared/bridge";
+import type { FinalPdfPage, PrintPage } from "../../shared/bridge";
 import { lighterStroke } from "../../shared/lighterStroke";
 import { paperLines } from "../../shared/paperLines";
 import { A4, layout, shift, type Slot } from "../../shared/strip";
 import type { DocumentFile, PageHead, PageSize, PaperStyle, Side } from "../../shared/types";
 import { withIds } from "../../shared/withIds";
-import { cutOut, cutOutPicture, encode, excalidrawFile, toText, type ExportSource } from "../editor/exporting";
+import { cutOut, cutOutPicture, encode, excalidrawFile, pictureScale, toText, type Exported, type ExportSource } from "../editor/exporting";
 import { ImageStore } from "../editor/images";
 import { read, sessionOf } from "../editor/sessions";
 import type { PdfPages } from "../pdf/pdfPages";
@@ -25,14 +25,15 @@ interface Notebook {
   pages: PageHead[];
   /** The id of the page in view. */
   page: string;
+  pdfs: PdfPages;
 }
 
-export function notebookSource({ path, document, pages, page }: Notebook): ExportSource {
+export function notebookSource({ path, document, pages, page, pdfs }: Notebook): ExportSource {
   const name = path.split("/").at(-1)!.replace(/\.folio$/, "");
-  const { side, paper } = document.notebook!;
   const inView = pages.findIndex(({ id }) => id === page) + 1;
   const sizeOf = (head: PageHead) => head.size?.v ?? A4;
-  const drawPaper = (svg: SVGSVGElement, head: PageHead) => svg.querySelector("defs")!.after(paperOf(sizeOf(head), head.paper?.v ?? paper.v, side.v, svg.viewBox.baseVal));
+  const drawBehind = async (svg: SVGSVGElement, head: PageHead, isPhoto = false) =>
+    svg.querySelector("defs")!.after(await behind(head, document, svg.viewBox.baseVal, pdfs, pictureScale(sizeOf(head)), isPhoto));
   const slots = layout(pages);
   /** Pages next to each other need each other's shapes. */
   const contents = new Map<number, Promise<Content>>();
@@ -63,60 +64,77 @@ export function notebookSource({ path, document, pages, page }: Notebook): Expor
     const seen = new Set(near.flatMap((slot) => reachingInto(shift(own.elements, slots[index]!, "strip"), { ...slot, inStrip: true }).map(({ id }) => id)));
     return { elements, files, isBeside: own.elements.some(({ id }) => !seen.has(id)) };
   };
-  const toSvg = async (index: number, withPaper: boolean) => {
-    const head = pages[index]!;
-    const { elements, files, isBeside } = await shownOn(index);
-    const svg = await cutOut(elements, files, sizeOf(head));
-    if (withPaper) drawPaper(svg, head);
-    return { svg, isBeside };
+  const toSvg = async (index: number, { elements, files }: Content, withPaper: boolean, isPhoto = false) => {
+    const svg = await cutOut(elements, files, sizeOf(pages[index]!));
+    if (withPaper) await drawBehind(svg, pages[index]!, isPhoto);
+    return svg;
+  };
+
+  /** With `asPictures`, the pages of the original PDFs are printed too, as pictures. */
+  const makePdf = async (indexes: number[], withPaper: boolean, asPictures: boolean, onPage: (number: number) => void, signal: AbortSignal): Promise<Omit<Exported, "name">> => {
+    const parts: Uint8Array[] = [];
+    const final: FinalPdfPage[] = [];
+    const [unread, unwritten, beside]: number[][] = [[], [], []];
+    let batch: PrintPage[] = [];
+    let letters = 0;
+    const print = async () => {
+      if (batch.length) parts.push(await window.folio.pdf.print(batch));
+      batch = [];
+      letters = 0;
+    };
+    for (const index of indexes) {
+      signal.throwIfAborted();
+      onPage(index + 1);
+      const head = pages[index]!;
+      const pdf = asPictures ? undefined : head.pdf;
+      let hasPaper = withPaper || !!head.pdf;
+      const shown = await shownOn(index).catch(() => {
+        (head.pdf ? unwritten : unread)!.push(index + 1);
+        hasPaper = !!head.pdf;
+        return { elements: [], files: {}, isBeside: false };
+      });
+      if (shown.isBeside) beside!.push(index + 1);
+      final.push({ ...(pdf && { pdf: { ...pdf, of: await pdfs.count(pdf.file) } }), printed: !pdf || shown.elements.length > 0 });
+      if (!final.at(-1)!.printed) continue;
+      const svg = await toSvg(index, shown, !pdf && hasPaper, true);
+      const text = toText(ownNames(lighter(svg), `p${index}-`));
+      if (batch.length === MOST_PAGES || letters + text.length > MOST_LETTERS) await print();
+      batch.push({ svg: text, size: sizeOf(head) });
+      letters += text.length;
+    }
+    signal.throwIfAborted();
+    await print();
+    signal.throwIfAborted();
+    const content = await window.folio.pdf.finish(parts, name, final.some(({ pdf }) => pdf) ? { docPath: path, pages: final } : undefined).catch((error) => {
+      if (asPictures || !final.some(({ pdf }) => pdf)) throw error;
+      return null;
+    });
+    // pdf.js can show files that are too damaged to be taken apart.
+    if (!content) return makePdf(indexes, withPaper, true, onPage, signal);
+    return { content, unread, unwritten, beside, asPictures };
   };
 
   return {
-    pages: { inView, count: pages.length },
+    pages: { inView, count: pages.length, fromPdf: document.kind === "pdf" },
     isEmpty: false,
     hasSelection: false,
     async make(format, { background, onlyPage }, onPage, signal) {
       const head = pages[inView - 1]!;
       const pageName = `${name}, page ${inView}.${format}`;
-      if (format === "svg") return { name: pageName, bytes: encode(toText((await toSvg(inView - 1, background)).svg)) };
-      if (format !== "pdf") {
-        if (format === "excalidraw") {
-          const { elements, files } = await contentAt(inView - 1);
-          return { name: pageName, bytes: excalidrawFile(elements, "#ffffff", files) };
-        }
+      const withPaper = background || !!head.pdf; // a PDF's page isn't paper that could be left out
+      if (format === "svg") return { name: pageName, content: encode(toText(await toSvg(inView - 1, await shownOn(inView - 1), withPaper))) };
+      if (format === "excalidraw") {
+        const { elements, files } = await contentAt(inView - 1);
+        return { name: pageName, content: excalidrawFile(elements, "#ffffff", files) };
+      }
+      if (format === "png") {
         const { elements, files } = await shownOn(inView - 1);
-        const behind = background ? await cutOut([], {}, sizeOf(head)) : null;
-        if (behind) drawPaper(behind, head);
-        return { name: pageName, bytes: await cutOutPicture(elements, files, sizeOf(head), behind) };
+        const paper = withPaper ? await cutOut([], {}, sizeOf(head)) : null;
+        if (paper) await drawBehind(paper, head);
+        return { name: pageName, content: await cutOutPicture(elements, files, sizeOf(head), paper) };
       }
-
-      const parts: Uint8Array[] = [];
-      const unread: number[] = [];
-      const beside: number[] = [];
-      let batch: PrintPage[] = [];
-      let letters = 0;
-      const print = async () => {
-        if (batch.length) parts.push(await window.folio.pdf.print(batch));
-        batch = [];
-        letters = 0;
-      };
-      for (const [index, head] of onlyPage ? ([[inView - 1, pages[inView - 1]!]] as const) : pages.entries()) {
-        signal.throwIfAborted();
-        onPage(index + 1);
-        const { svg, isBeside } = await toSvg(index, background).catch(async () => {
-          unread.push(index + 1);
-          return { svg: await cutOut([], {}, sizeOf(head)), isBeside: false };
-        });
-        if (isBeside) beside.push(index + 1);
-        const text = toText(ownNames(lighter(svg), `p${index}-`));
-        if (batch.length === MOST_PAGES || letters + text.length > MOST_LETTERS) await print();
-        batch.push({ svg: text, size: sizeOf(head) });
-        letters += text.length;
-      }
-      signal.throwIfAborted();
-      await print();
-      signal.throwIfAborted();
-      return { name: onlyPage ? pageName : `${name}.pdf`, bytes: await window.folio.pdf.finish(parts, name), unread, beside };
+      const indexes = onlyPage ? [inView - 1] : [...pages.keys()];
+      return { name: onlyPage ? pageName : `${name}.pdf`, ...(await makePdf(indexes, background, false, onPage, signal)) };
     },
   };
 }
@@ -143,8 +161,8 @@ export async function pagePreview(path: string, document: DocumentFile, head: Pa
   return cutOutPicture(elements, files, size, paper, scale);
 }
 
-/** What's below the writing: the page of the PDF as a picture, `scale` pixels to a unit, or the paper. */
-async function behind(head: PageHead, { notebook }: DocumentFile, corner: { x: number; y: number }, pdfs: PdfPages, scale: number): Promise<SVGElement> {
+/** What's below the writing: the page of the PDF as a picture, `scale` pixels to a unit, or the paper. `isPhoto` makes a smaller file. */
+async function behind(head: PageHead, { notebook }: DocumentFile, corner: { x: number; y: number }, pdfs: PdfPages, scale: number, isPhoto = false): Promise<SVGElement> {
   const size = head.size?.v ?? A4;
   if (!head.pdf) return paperOf(size, head.paper?.v ?? notebook!.paper.v, notebook!.side.v, corner);
   const [width, height] = [Math.max(1, Math.round(size.width * scale)), Math.max(1, Math.round(size.height * scale))];
@@ -154,7 +172,7 @@ async function behind(head: PageHead, { notebook }: DocumentFile, corner: { x: n
   canvas.getContext("2d")!.drawImage(drawn, 0, 0);
   drawn.close();
   const image = document.createElementNS("http://www.w3.org/2000/svg", "image");
-  for (const [name, value] of Object.entries({ x: corner.x, y: corner.y, ...size, preserveAspectRatio: "none", href: canvas.toDataURL("image/png") })) image.setAttribute(name, `${value}`);
+  for (const [name, value] of Object.entries({ x: corner.x, y: corner.y, ...size, preserveAspectRatio: "none", href: isPhoto ? canvas.toDataURL("image/jpeg", 0.92) : canvas.toDataURL("image/png") })) image.setAttribute(name, `${value}`);
   return image;
 }
 

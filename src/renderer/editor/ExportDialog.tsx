@@ -23,6 +23,7 @@ export function ExportDialog({ source, onClose }: { source: ExportSource; onClos
   const [problem, setProblem] = useState("");
   const [page, setPage] = useState(0);
   const [notes, setNotes] = useState<string[]>([]);
+  const [isComplete, setIsComplete] = useState(true);
   const stop = useRef(new AbortController());
   useEffect(() => () => stop.current.abort(), []);
 
@@ -32,13 +33,16 @@ export function ExportDialog({ source, onClose }: { source: ExportSource; onClos
     setPage(0);
     setProblem("This couldn't be exported.");
     try {
-      const { name, bytes, unread = [], beside = [] } = await source.make(format, { background, onlySelected, onlyPage }, setPage, signal);
+      const { name, content, unread = [], unwritten = [], beside = [], asPictures = false } = await source.make(format, { background, onlySelected, onlyPage }, setPage, signal);
       if (signal.aborted) return;
       setProblem("This couldn't be saved. Try another folder.");
-      if (await window.folio.saveAs(name, bytes)) {
+      if (await window.folio.saveAs(name, content)) {
         const notes: string[] = [];
         if (unread.length) notes.push(unread.length === 1 ? `Page ${unread[0]} can't be read, so it's empty in the PDF.` : `P${pagesIn(unread).slice(1)} can't be read, so they're empty in the PDF.`);
+        if (unwritten.length) notes.push(`What's written on ${pagesIn(unwritten)} can't be read, so it isn't in the PDF.`);
+        if (asPictures) notes.push("The original PDF is damaged or unusual, so its pages are in the new one as pictures. Text in them can't be selected.");
         if (beside.length) notes.push(`There's something beside the paper of ${pagesIn(beside)}. It isn't in the PDF.`);
+        setIsComplete(!unread.length && !unwritten.length && !beside.length);
         if (notes.length) setNotes(notes);
         else onClose();
       } else setProblem("");
@@ -51,7 +55,7 @@ export function ExportDialog({ source, onClose }: { source: ExportSource; onClos
   if (notes.length) {
     return (
       <Dialog label="Export" onClose={onClose}>
-        <h2>Saved, but not complete</h2>
+        <h2>{isComplete ? "Saved" : "Saved, but not complete"}</h2>
         {notes.map((note) => (
           <p key={note}>{note}</p>
         ))}
@@ -87,7 +91,7 @@ export function ExportDialog({ source, onClose }: { source: ExportSource; onClos
         {format !== "excalidraw" && (
           <label className="setting">
             <input type="checkbox" checked={background} onChange={(event) => setBackground(event.target.checked)} />
-            <span>{pages ? "Paper" : "Background"}</span>
+            <span>{pages?.fromPdf ? "Paper of pages you added" : pages ? "Paper" : "Background"}</span>
           </label>
         )}
         {pages && pages.count > 1 && format === "pdf" && (

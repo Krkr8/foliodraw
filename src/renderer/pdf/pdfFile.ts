@@ -16,6 +16,7 @@ export interface PdfSource {
 }
 
 export interface PdfFile {
+  pageCount: number;
   /** The size of every page as a PDF reader shows it: turned and cropped. */
   sizes(): Promise<PageSize[]>;
   /** Draws a part of a page, which counts from 1. */
@@ -85,6 +86,7 @@ export async function openPdf(source: PdfSource): Promise<PdfFile> {
     throw new UnusablePdf("It can't be read.");
   }
   return {
+    pageCount: pdf.numPages,
     sizes: () =>
       orFail(
         Promise.all(
