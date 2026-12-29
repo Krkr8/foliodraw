@@ -66,3 +66,15 @@
 .setting-row button {
   flex: none;
 }
+.choices {
+  margin: 12px 0 0;
+  padding: 0;
+  border: 0;
+}
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}

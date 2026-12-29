@@ -12,6 +12,13 @@ export interface FolioBridge {
   version(): Promise<string>;
   /** Runs before the window closes. If it fails or takes long, the user is asked what to do. */
   onBeforeClose(save: () => Promise<void>): Unsubscribe;
+  /** Asks where to save a file and saves it there; false if the user changes their mind. */
+  saveAs(name: string, bytes: Uint8Array): Promise<boolean>;
+  /** Excalidraw's shape library. */
+  library: {
+    get(): Promise<unknown[]>;
+    set(items: unknown[]): Promise<void>;
+  };
   settings: {
     get(): Promise<Settings>;
     set(changes: Partial<Settings>): Promise<Settings>;
