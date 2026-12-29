@@ -4,7 +4,7 @@ FolioDraw updates itself on Windows and Linux.
 
 ## What you see
 
-About 15 seconds after it starts, and then once a day, FolioDraw asks GitHub for the newest published release. If it's newer, a message offers **Update and restart**. **Later** hides it until the next start.
+About 15 seconds after it starts, and then once a day, FolioDraw asks GitHub for the newest published release. If that fails, for example because the computer is offline, it asks again after 15 minutes. If it's newer, a message offers **Update and restart**. **Later** hides it until the next start.
 
 | Package | What the button does |
 |---|---|

@@ -3,6 +3,7 @@
 ## 0.2.1
 
 - **Fixed:** the first time FolioDraw started, its browser engine downloaded an English spelling dictionary from a Google server, although FolioDraw doesn't check spelling. Nothing you wrote was sent. Now FolioDraw contacts only GitHub, to look for updates, and you can turn that off.
+- If the check for updates fails, for example because the computer isn't online yet, FolioDraw tries again after 15 minutes instead of the next day.
 
 ## 0.2.0
 
