@@ -75,7 +75,7 @@ function runningFrom(executable) {
 async function update(label, executable, env = {}) {
   const data = mkdtempSync(join(tmpdir(), "foliodraw-update-"));
   mkdirSync(join(data, "vault"));
-writeFileSync(join(data, "settings.json"), JSON.stringify({ vault: join(data, "vault") }));
+  writeFileSync(join(data, "settings.json"), JSON.stringify({ vault: join(data, "vault") }));
   // On Windows the installer starts the new version through Explorer, without
   // this test's environment, so it can't write into the test's folder.
   const running = windows

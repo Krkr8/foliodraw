@@ -59,6 +59,14 @@ export interface OpenDocument {
   path: string;
   document: DocumentFile;
   pages: PageFile[];
+  /** A page was damaged, and an earlier version took its place. */
+  recovered: boolean;
+}
+
+/** An earlier version of a page. */
+export interface Version {
+  id: string;
+  time: number;
 }
 
 export interface Asset {

@@ -76,5 +76,6 @@ export class VaultHolder {
     this.stopWatching();
     this.vault = new Vault(folder, this.settings.get().deviceId);
     this.stopWatching = watchVault(this.vault, this.changed);
+    void this.vault.tidy();
   }
 }

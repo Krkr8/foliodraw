@@ -1,5 +1,5 @@
 import type { Settings } from "./settings";
-import type { Asset, OpenDocument, PageFile, TreeNode } from "./types";
+import type { Asset, OpenDocument, PageFile, TreeNode, Version } from "./types";
 import type { UpdateStatus } from "./update";
 
 /** Stops listening. */
@@ -34,7 +34,13 @@ export interface FolioBridge {
     createFolder(parent: string, name: string): Promise<string>;
     createDocument(parent: string, name: string): Promise<string>;
     open(path: string): Promise<OpenDocument>;
+    readPage(docPath: string, pageId: string): Promise<PageFile>;
     writePage(docPath: string, page: PageFile): Promise<void>;
+    /** Earlier versions of a page, the newest first. */
+    versions(pageId: string): Promise<Version[]>;
+    readVersion(pageId: string, id: string): Promise<PageFile>;
+    /** Records the page as it is on disk now. */
+    recordVersion(docPath: string, pageId: string): Promise<void>;
     addAsset(docPath: string, fileId: string, mime: string, bytes: Uint8Array): Promise<void>;
     readAsset(docPath: string, fileId: string): Promise<Asset>;
     rename(path: string, name: string): Promise<string>;
