@@ -3,6 +3,7 @@ import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import type { AppState, BinaryFiles, ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import { keepDeleted } from "../../shared/keepDeleted";
 import { restoreVersion } from "../../shared/restoreVersion";
+import { mergeHeads } from "../../shared/stamped";
 import type { PageFile, TreeNode } from "../../shared/types";
 import { ImageStore } from "./images";
 import { createSaver, type SaveState } from "./saver";
@@ -169,9 +170,8 @@ export class Session {
 
   /** Looks whether another program changed the file, and combines its version with this one. */
   async check(): Promise<void> {
-    const { page, rev } = await vault.readPage(this.path, this.page.folio.id);
-    if (rev === this.rev || this.closed) return;
-    await this.takeOver(page, rev);
+    const changed = await vault.readPageIfChanged(this.path, this.page.folio.id, this.rev);
+    if (changed && !this.closed) await this.takeOver(changed.page, changed.rev);
   }
 
   /** `page` was just read from disk. */
@@ -195,7 +195,7 @@ export class Session {
     const theirs = remote.appState.viewBackgroundColor;
     const viewBackgroundColor = theirs === this.savedBackground ? (canvas?.getAppState() ?? this.page.appState).viewBackgroundColor : theirs;
     this.savedBackground = theirs;
-    this.page = { ...this.page, elements, appState: { viewBackgroundColor } };
+    this.page = { ...this.page, folio: mergeHeads(this.page.folio, remote.folio), elements, appState: { viewBackgroundColor } };
     if (!canvas) return;
     this.seen = fingerprint(elements, viewBackgroundColor);
     canvas.addFiles(files);
@@ -220,10 +220,9 @@ export class Session {
 
 /** Opens a document, or continues with it if its last changes aren't saved yet. */
 export async function openSession(path: string): Promise<{ session: Session; recovered: boolean; skipped: string[] }> {
-  const { document, pages, revs, recovered, skipped } = await vault.open(path);
-  const [page] = pages;
-  if (!page) throw new Error("It has no pages");
-  const rev = revs[page.folio.id]!;
+  const { document, pages, skipped } = await vault.open(path);
+  if (!pages[0]) throw new Error("It has no pages");
+  const { page, rev, recovered } = await vault.readPage(path, pages[0].id);
   let session = sessions.get(document.id);
   if (session) {
     session.path = path;

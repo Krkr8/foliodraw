@@ -1,4 +1,4 @@
-import type { PageFile } from "./types";
+import type { PageFile, PageHead } from "./types";
 
 /** The file is there, but what it holds can't be used. */
 export class DamagedPage extends Error {
@@ -17,6 +17,24 @@ function isShape(value: unknown): boolean {
   return true;
 }
 
+const isStamped = (value: unknown, isRight: (v: unknown) => boolean) => isObject(value) && isRight(value.v);
+const isLength = (value: unknown) => Number.isFinite(value) && (value as number) > 0;
+
+/** Checks a page's `folio` block, or throws `DamagedPage`. */
+export function checkHead(folio: unknown): PageHead {
+  if (!isObject(folio)) throw new DamagedPage("Not a FolioDraw page");
+  const { id, docId, position, deleted, size, paper } = folio;
+  const complete =
+    typeof id === "string" &&
+    typeof docId === "string" &&
+    isStamped(position, (v) => typeof v === "string") &&
+    isStamped(deleted, (v) => typeof v === "boolean") &&
+    (size === undefined || isStamped(size, (v) => isObject(v) && isLength(v.width) && isLength(v.height))) &&
+    (paper === undefined || isStamped(paper, (v) => [null, "blank", "grid", "lines", "dots"].includes(v as null)));
+  if (!complete) throw new DamagedPage("Its details are missing");
+  return folio as unknown as PageHead;
+}
+
 /** Reads a page file's text, or throws `DamagedPage`. */
 export function parsePage(text: string): PageFile {
   let page: unknown;
@@ -25,10 +43,8 @@ export function parsePage(text: string): PageFile {
   } catch {
     throw new DamagedPage("Not a complete file");
   }
-  if (!isObject(page) || !isObject(page.folio)) throw new DamagedPage("Not a FolioDraw page");
-  const { id, docId, position, deleted } = page.folio;
-  if (typeof id !== "string" || typeof docId !== "string" || !isObject(position) || typeof position.v !== "string" || !isObject(deleted) || typeof deleted.v !== "boolean")
-    throw new DamagedPage("Its details are missing");
+  if (!isObject(page)) throw new DamagedPage("Not a FolioDraw page");
+  checkHead(page.folio);
   if (!Array.isArray(page.elements) || !page.elements.every(isShape)) throw new DamagedPage("Its shapes can't be read");
   const background = isObject(page.appState) ? page.appState.viewBackgroundColor : undefined;
   return { ...(page as unknown as PageFile), appState: { viewBackgroundColor: typeof background === "string" ? background : "#ffffff" } };

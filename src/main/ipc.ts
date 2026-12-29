@@ -60,7 +60,27 @@ export function registerIpc({ settings, library, updater, vaults }: { settings: 
   handle("vault:opened", (path: string | null) => vaults.opened(path));
   handle("vault:rename", (path: string, name: string) => vaults.rename(path, name));
   handle("vault:move", (path: string, folder: string) => vaults.move(path, folder));
-  for (const method of ["tree", "createFolder", "createDocument", "open", "pathOf", "readPage", "writePage", "versions", "readVersion", "keepVersion", "addAsset", "readAsset", "trash"] as const) {
+  const methods = [
+    "tree",
+    "createFolder",
+    "createDocument",
+    "open",
+    "pathOf",
+    "readPage",
+    "readPageIfChanged",
+    "writePage",
+    "addPage",
+    "movePage",
+    "changePage",
+    "changeNotebook",
+    "versions",
+    "readVersion",
+    "keepVersion",
+    "addAsset",
+    "readAsset",
+    "trash",
+  ] as const;
+  for (const method of methods) {
     handle(`vault:${method}`, (...args: unknown[]) => {
       const vault = vaults.current;
       return (vault[method] as (...args: unknown[]) => unknown).apply(vault, args);
