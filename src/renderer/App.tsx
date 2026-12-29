@@ -9,6 +9,15 @@ import { Welcome } from "./Welcome";
 const has = (nodes: TreeNode[], path: string): boolean => nodes.some((node) => node.path === path || (node.type === "folder" && has(node.children, path)));
 
 export function App() {
+  return (
+    <>
+      <Workspace />
+      <UpdateBanner />
+    </>
+  );
+}
+
+function Workspace() {
   const { vault } = window.folio;
   const [root, setRoot] = useState<string | null>(); // undefined while loading
   const [nodes, setNodes] = useState<TreeNode[]>([]);
@@ -71,7 +80,6 @@ export function App() {
           </div>
         </main>
       )}
-      <UpdateBanner />
     </div>
   );
 }

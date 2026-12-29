@@ -25,6 +25,8 @@ export function registerIpc({ settings, updater, vaults }: { settings: SettingsS
   handle("settings:set", (changes: Partial<Settings>) => visible(settings.set(changes)));
 
   handle("vault:root", () => vaults.root);
+  handle("vault:missing", () => vaults.missing);
+  handle("vault:find", () => vaults.find());
   handle("vault:suggested", () => join(app.getPath("documents"), "FolioDraw"));
   handle("vault:pick", async () => {
     const window = BrowserWindow.getAllWindows()[0]!;

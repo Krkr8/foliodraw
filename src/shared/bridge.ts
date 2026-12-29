@@ -20,6 +20,10 @@ export interface FolioBridge {
   vault: {
     /** The folder in use, or null before one is chosen. */
     root(): Promise<string | null>;
+    /** The chosen folder if it isn't there right now, for example on an unplugged drive. */
+    missing(): Promise<string | null>;
+    /** Looks for the chosen folder again; true if it's there. */
+    find(): Promise<boolean>;
     /** A good place for a first vault. */
     suggested(): Promise<string>;
     /** Asks for a folder; null if the user changes their mind. */

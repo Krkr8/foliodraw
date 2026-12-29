@@ -67,7 +67,8 @@ const alive = (pid) => {
 
 async function update(label, executable, env = {}) {
   const data = mkdtempSync(join(tmpdir(), "foliodraw-update-"));
-  writeFileSync(join(data, "settings.json"), JSON.stringify({ vault: join(data, "vault") }));
+  mkdirSync(join(data, "vault"));
+writeFileSync(join(data, "settings.json"), JSON.stringify({ vault: join(data, "vault") }));
   const running = () => (existsSync(join(data, "running.txt")) ? readFileSync(join(data, "running.txt"), "utf8").split(" ") : []);
   try {
     const app = await _electron.launch({

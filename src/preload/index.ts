@@ -34,6 +34,8 @@ const bridge: FolioBridge = {
   },
   vault: {
     root: ask("vault:root"),
+    missing: ask("vault:missing"),
+    find: ask("vault:find"),
     suggested: ask("vault:suggested"),
     pick: ask("vault:pick"),
     use: ask("vault:use"),
