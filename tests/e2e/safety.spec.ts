@@ -1,5 +1,6 @@
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { chmod, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { createServer, type AddressInfo } from "node:net";
 import { join } from "node:path";
 import { Vault } from "../../src/main/vault/vault";
 import { launchApp, tempDir } from "./app";
@@ -314,8 +315,32 @@ test("links on shapes open in the browser, and never replace the app", async () 
   await close();
 });
 
-test("no dictionary is downloaded for checking spelling", async () => {
-  const { app, close } = await withTwo();
-  expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.session.isSpellCheckerEnabled())).toBe(false);
-  await close();
+test("the app doesn't contact anyone by itself", async () => {
+  // Everything it tries to reach goes through this proxy, also what the browser engine does on its own.
+  const contacted: string[] = [];
+  const proxy = createServer((socket) => {
+    socket.on("error", () => {});
+    socket.once("data", (request) => {
+      contacted.push(String(request).split("\r\n")[0]!);
+      socket.end("HTTP/1.1 502 Bad Gateway\r\n\r\n");
+    });
+  });
+  await new Promise<void>((done) => proxy.listen(0, "127.0.0.1", done));
+  const args = [`--proxy-server=127.0.0.1:${(proxy.address() as AddressInfo).port}`];
+  const [userData, vault] = [await tempDir(), await tempDir()];
+  const recent = [await new Vault(vault, "test-device").createDocument("", "Test")];
+  await writeFile(join(userData, "settings.json"), JSON.stringify({ vault, recent }));
+  for (const start of ["first", "second"]) {
+    const { app, page, close } = await launchApp({ userData, args });
+    await page.evaluate(() => window.folio.pdf.print([{ svg: "<svg></svg>", size: { width: 100, height: 100 } }]));
+    await page.waitForTimeout(1500);
+    expect(contacted, `at the ${start} start`).toEqual([]);
+    if (start === "second") {
+      // The proxy does see what the app reaches for.
+      await app.evaluate(({ net }) => net.fetch("https://example.test/").catch(() => {}));
+      expect(contacted).toEqual(["CONNECT example.test:443 HTTP/1.1"]);
+    }
+    await close();
+  }
+  proxy.close();
 });

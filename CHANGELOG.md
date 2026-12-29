@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- **Fixed:** the first time FolioDraw started, its browser engine downloaded an English spelling dictionary from a Google server, although FolioDraw doesn't check spelling. Nothing you wrote was sent. Now FolioDraw contacts only GitHub, to look for updates, and you can turn that off.
+
 ## 0.2.0
 
 Notebooks are here. PDFs to write on come next.
