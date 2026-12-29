@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import type { Asset, DocumentFile, OpenDocument, PageFile, TreeNode } from "../../shared/types";
@@ -26,6 +26,8 @@ const displayName = (path: string) => (isDocument(path) ? basename(path, DOCUMEN
 const parentOf = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
 const inside = (folder: string, name: string) => (folder ? `${folder}/${name}` : name);
 
+const digest = (text: string) => createHash("sha256").update(text).digest("base64");
+
 function checkId(id: string): string {
   if (!/^[\w-]{1,128}$/.test(id)) throw new Error("That isn't a valid id");
   return id;
@@ -43,6 +45,9 @@ function byPosition(a: PageFile, b: PageFile): number {
  * names on every system. Methods that change a path return the new one.
  */
 export class Vault {
+  /** What each page held when we last saved it, to tell our own changes from others'. */
+  private readonly written = new Map<string, string>();
+
   constructor(
     readonly root: string,
     private readonly deviceId: string,
@@ -106,7 +111,17 @@ export class Vault {
   }
 
   async writePage(docPath: string, page: PageFile): Promise<void> {
-    await writeAtomic(join(this.locate(docPath), "pages", `${checkId(page.folio.id)}.json`), JSON.stringify(page));
+    const path = `${docPath}/pages/${checkId(page.folio.id)}.json`;
+    const text = JSON.stringify(page);
+    this.written.set(path, digest(text));
+    await writeAtomic(this.locate(path), text);
+  }
+
+  /** True if the page at this path is exactly what we last saved there. */
+  async wroteLast(path: string): Promise<boolean> {
+    const expected = this.written.get(path);
+    if (!expected) return false;
+    return digest(await readFile(this.locate(path), "utf8").catch(() => "")) === expected;
   }
 
   /** Images never change once written, so an existing one is left alone. */

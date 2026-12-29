@@ -1,15 +1,23 @@
 import { mkdir } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import type { SettingsStore } from "../settings";
 import { Vault } from "./vault";
+import { watchVault } from "./watcher";
+
+const KEEP_RECENT = 10;
 
 /** The vault in use, which the user can change while the app runs. */
 export class VaultHolder {
   private vault: Vault | null = null;
+  private stopWatching = () => {};
 
-  constructor(private readonly settings: SettingsStore) {
+  constructor(
+    private readonly settings: SettingsStore,
+    private readonly changed: (paths: string[]) => void,
+  ) {
     const { vault } = settings.get();
-    if (vault) this.vault = this.make(vault);
+    if (vault && existsSync(vault)) this.start(vault);
   }
 
   get root(): string | null {
@@ -24,11 +32,38 @@ export class VaultHolder {
   async use(folder: string): Promise<void> {
     if (!isAbsolute(folder)) throw new Error("That isn't a folder.");
     await mkdir(folder, { recursive: true });
-    this.vault = this.make(folder);
-    this.settings.set({ vault: folder });
+    this.settings.set({ vault: folder, ...(folder === this.settings.get().vault ? {} : { recent: [] }) });
+    this.start(folder);
   }
 
-  private make(folder: string): Vault {
-    return new Vault(folder, this.settings.get().deviceId);
+  /** Documents opened on this device, the last one first. */
+  recent(): string[] {
+    return this.settings.get().recent ?? [];
+  }
+
+  opened(path: string | null) {
+    // Closing the last document puts an empty first place, so none opens at the next start.
+    const others = this.recent().filter((other) => other && other !== path);
+    this.settings.set({ recent: [path ?? "", ...others].slice(0, KEEP_RECENT) });
+  }
+
+  async rename(path: string, name: string): Promise<string> {
+    return this.follow(path, await this.current.rename(path, name));
+  }
+
+  async move(path: string, folder: string): Promise<string> {
+    return this.follow(path, await this.current.move(path, folder));
+  }
+
+  private follow(from: string, to: string): string {
+    const recent = this.recent().map((path) => (path === from || path.startsWith(`${from}/`) ? to + path.slice(from.length) : path));
+    this.settings.set({ recent });
+    return to;
+  }
+
+  private start(folder: string) {
+    this.stopWatching();
+    this.vault = new Vault(folder, this.settings.get().deviceId);
+    this.stopWatching = watchVault(this.vault, this.changed);
   }
 }

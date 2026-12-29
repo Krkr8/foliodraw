@@ -5,7 +5,7 @@ import { launchApp, tempDir } from "./app";
 
 test("the page reaches the vault and gets readable errors", async () => {
   const vault = await tempDir();
-  const { page, close } = await launchApp({ vault });
+  const { page, close } = await launchApp({ vault, document: null });
   const result = await page.evaluate(async () => {
     const { vault } = window.folio;
     const path = await vault.createDocument("", "محاضرة ١");

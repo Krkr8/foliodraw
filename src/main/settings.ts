@@ -5,6 +5,8 @@ import { DEFAULT_SETTINGS, type Settings } from "../shared/settings";
 export type StoredSettings = Settings & {
   /** The folder with the user's documents; missing until they choose one. */
   vault?: string;
+  /** Documents opened last on this device, the newest first. */
+  recent?: string[];
   /** Tells this device apart from the user's others when they sync. */
   deviceId: string;
 };

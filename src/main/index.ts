@@ -68,7 +68,8 @@ if (!app.requestSingleInstanceLock()) {
       () => settings.get().checkForUpdates,
       (status) => window?.webContents.send("update:changed", status),
     );
-    registerIpc({ settings, updater, vaults: new VaultHolder(settings) });
+    const vaults = new VaultHolder(settings, (paths) => window?.webContents.send("vault:changed", paths));
+    registerIpc({ settings, updater, vaults });
     createWindow();
     updater.start();
     // Lets tool/test-update.mjs see which version came back after an update.
