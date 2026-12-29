@@ -18,7 +18,6 @@ let count = 0;
 function printSession(): Session {
   if (prepared) return prepared;
   prepared = session.fromPartition("print");
-  prepared.setSpellCheckerEnabled(false);
   prepared.protocol.handle("app", ({ url }) => {
     const html = documents.get(url);
     return new Response(html ?? null, { status: html ? 200 : 404, headers: { "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": CONTENT_SECURITY_POLICY } });
@@ -41,7 +40,7 @@ ${pages.map(({ svg }, i) => `<div id="p${i}">${svg}</div>`).join("\n")}`;
 export async function printPdf(pages: readonly PrintPage[]): Promise<Uint8Array> {
   const url = `${ORIGIN}/${++count}`;
   documents.set(url, toHtml(pages));
-  const window = new BrowserWindow({ show: false, webPreferences: { session: printSession(), sandbox: true, contextIsolation: true, nodeIntegration: false } });
+  const window = new BrowserWindow({ show: false, webPreferences: { session: printSession(), spellcheck: false, sandbox: true, contextIsolation: true, nodeIntegration: false } });
   printing.add(window);
   const { webContents } = window;
   webContents.setWindowOpenHandler(() => ({ action: "deny" }));

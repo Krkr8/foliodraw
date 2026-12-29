@@ -18,6 +18,9 @@ if (process.env.FOLIODRAW_TEST) {
   app.commandLine.appendSwitch("disable-backgrounding-occluded-windows");
 }
 
+// For every language in this list Electron downloads a dictionary from Google, even with spellcheck turned off.
+app.on("session-created", (session) => session.setSpellCheckerLanguages([]));
+
 let window: BrowserWindow | null = null;
 
 function createWindow(onKeptOpen: () => void) {
@@ -35,7 +38,7 @@ function createWindow(onKeptOpen: () => void) {
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
-      spellcheck: false, // Electron would download dictionaries from Google
+      spellcheck: false,
     },
   });
   if (maximized) window.maximize();
@@ -53,7 +56,6 @@ function createWindow(onKeptOpen: () => void) {
     return { action: "deny" };
   });
   const home = process.env.ELECTRON_RENDERER_URL ?? `${APP_ORIGIN}/index.html`;
-  webContents.session.setSpellCheckerEnabled(false);
   // The app is one page. Anything else, like a link to "/", would replace it.
   webContents.on("will-navigate", (event) => {
     if (event.url !== webContents.getURL()) event.preventDefault();

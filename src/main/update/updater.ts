@@ -16,6 +16,8 @@ const downloadFolder = () => join(app.getPath("temp"), "foliodraw-update");
 
 const FIRST_CHECK_MS = 15_000;
 const CHECK_EVERY_MS = 24 * 60 * 60 * 1000;
+/** After a check that failed, for example because the computer wasn't online yet. */
+const CHECK_AGAIN_MS = 15 * 60 * 1000;
 
 // Through Chromium, so the system's proxy settings apply.
 const fetch: Fetch = (url, init) => net.fetch(url, init);
@@ -60,13 +62,20 @@ export class Updater {
     private readonly changed: (status: UpdateStatus) => void,
   ) {}
 
-  /** Checks a little after the start, then daily. */
+  /** Checks a little after the start, then daily, and sooner if a check failed. */
   start() {
     const testing = process.env.FOLIODRAW_UPDATE_URL;
     if (!app.isPackaged && !testing) return;
     const clean = () => rm(downloadFolder(), { recursive: true, force: true }).catch(() => {});
+    let again: NodeJS.Timeout | undefined;
     const check = () => {
-      if (this.enabled()) this.check().catch((error) => console.warn("Update check failed:", error.message));
+      clearTimeout(again);
+      if (!this.enabled()) return;
+      this.check().catch((error) => {
+        console.warn("Update check failed:", error.message);
+        clearTimeout(again);
+        again = setTimeout(check, testing ? 200 : CHECK_AGAIN_MS);
+      });
     };
     setTimeout(() => void clean().then(check), testing ? 0 : FIRST_CHECK_MS);
     setInterval(check, CHECK_EVERY_MS);

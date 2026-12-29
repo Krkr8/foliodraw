@@ -32,7 +32,7 @@ export async function createNotebook(vault: Vault, name: string, pages: number):
  * or a notebook with that many pages.
  */
 export async function launchApp(
-  opts: { userData?: string; vault?: string; document?: string | null; notebook?: number; env?: Record<string, string>; screen?: "broken" } = {},
+  opts: { userData?: string; vault?: string; document?: string | null; notebook?: number; env?: Record<string, string>; args?: string[]; screen?: "broken" } = {},
 ): Promise<LaunchedApp> {
   const userData = opts.userData ?? (await tempDir());
   if (!opts.userData) {
@@ -44,7 +44,7 @@ export async function launchApp(
     await writeFile(join(userData, "settings.json"), JSON.stringify({ vault, recent }));
   }
   const app = await _electron.launch({
-    args: ["."],
+    args: [".", ...(opts.args ?? [])],
     env: { ...(process.env as Record<string, string>), FOLIODRAW_TEST: "1", FOLIODRAW_USER_DATA: userData, ...opts.env },
   });
   const page = await app.firstWindow();
