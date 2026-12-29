@@ -115,7 +115,7 @@ test("a long notebook keeps its order, everything that's on its pages, and says 
     // A copied page has the same ids; what they stand for may differ by now.
     const frame = { ...text("frame", "", 100, 100 + i * 10), type: "frame", name: "Part", width: 400, height: 300 };
     const image = { ...text("image", "", 150, 500), type: "image", fileId: "picture", status: "saved", scale: [1, 1], width: 100 + i, height: 100 };
-    const elements = [text("a", `Number ${i + 1}`, 120, 200 + i * 5, { frameId: "frame" }), frame, ...(i < 3 ? [image] : [])];
+    const elements = [text("a", `Number ${i + 1}`, 120, 200 + i * 8, { frameId: "frame" }), frame, ...(i < 3 ? [image] : [])];
     await vault.writePage(path, { ...page, elements } as never, rev);
   }
   // Its details at the start can still be read, but not the rest, and there's no earlier version.
@@ -130,11 +130,63 @@ test("a long notebook keeps its order, everything that's on its pages, and says 
   const dialog = launched.page.getByRole("dialog", { name: "Export" });
   const seen = expect(dialog).toContainText("Page 30 can't be read, so it's empty in the PDF.", { timeout: 15_000 }).then(() => dialog.getByRole("button", { name: "Close" }).click());
   const [file] = await Promise.all([exportAs(launched, "PDF"), seen]);
-  if (process.env.KEEP_PDF) await writeFile(process.env.KEEP_PDF, file);
   const pdf = await readPdf(file);
   expect(pdf.sizes).toHaveLength(45);
   expect(pdf.text).toEqual(pages.map((_, i) => (i === 29 ? "" : `Number ${i + 1}Part`)));
   expect(pdf.images.slice(0, 5)).toEqual([1, 1, 1, 0, 0]);
+  await launched.close();
+});
+
+test("what's on the screen is in the PDF: right-aligned Arabic, frames, and shapes across two pages", async () => {
+  const [vaultFolder, userData] = [await tempDir(), await tempDir()];
+  const vault = new Vault(vaultFolder, "test-device");
+  const path = await createNotebook(vault, "Test", 3);
+  const { pages } = await vault.open(path);
+  const put = async (index: number, elements: object[]) => {
+    const { page, rev } = await vault.readPage(path, pages[index]!.id);
+    await vault.writePage(path, { ...page, elements } as never, rev);
+  };
+  const box = (id: string, x: number, y: number, width: number, height: number, more = {}) => ({ ...text(id, "", x, y), type: "rectangle", width, height, roundness: null, backgroundColor: "#e03131", strokeColor: "#e03131", roughness: 0, ...more });
+  await put(0, [
+    text("a", "الدرس الأول", 500, 100, { textAlign: "right", width: 200 }),
+    text("b", "الدرس الثاني", 100, 100, { width: 200 }),
+    text("frame", "", 100, 300, { type: "frame", name: "Part", width: 100, height: 100 }),
+    box("inside", 150, 320, 200, 40, { frameId: "frame" }),
+    text("across", "Both\nBoth\nBoth", 300, 1040, { fontSize: 40, height: 150 }),
+    box("tall", 400, 1000, 100, 240),
+  ]);
+  await put(1, [box("across", 600, 500, 50, 50), box("beside", 900, 500, 50, 50)]);
+  await writeFile(join(userData, "settings.json"), JSON.stringify({ vault: vaultFolder, recent: [path] }));
+  const launched = await launchApp({ userData });
+  const { page } = launched;
+  const dialog = page.getByRole("dialog", { name: "Export" });
+  const noted = expect(dialog).toContainText("beside the paper of page 2", { timeout: 15_000 }).then(() => dialog.getByRole("button", { name: "Close" }).click());
+  const [file] = await Promise.all([exportAs(launched, "PDF", (dialog) => dialog.getByRole("checkbox", { name: "Paper" }).uncheck()), noted]);
+  const pdf = await readPdf(file);
+  expect(pdf.text.map((text) => text.includes("Both"))).toEqual([true, true, false]);
+
+  // The picture of a page is made the same way, and can be measured.
+  const svg = (await exportAs(launched, "SVG image", (dialog) => dialog.getByRole("checkbox", { name: "Paper" }).uncheck())).toString();
+  const ink = await page.evaluate(async (svg) => {
+    const host = document.createElement("div");
+    host.style.cssText = "position:fixed;left:0;top:0;z-index:-1";
+    host.innerHTML = svg;
+    document.body.append(host);
+    await document.fonts.ready;
+    const place = (element: Element) => {
+      const { left, right } = element.getBoundingClientRect();
+      return [Math.round(left), Math.round(right)];
+    };
+    const texts = [...host.querySelectorAll("text")].filter((text) => text.textContent!.startsWith("الدرس")).map(place);
+    const clipped = [...host.querySelectorAll("[clip-path]")].map((element) => getComputedStyle(element).clipPath).filter((value) => value !== "none").length;
+    host.remove();
+    return { texts, clipped };
+  }, svg);
+  expect(ink.clipped).toBeGreaterThan(0);
+  const [right, left] = ink.texts as [[number, number], [number, number]];
+  expect(Math.abs(right[1] - 700)).toBeLessThan(12); // ends at the right edge of its box
+  expect(right[0]).toBeGreaterThan(500);
+  expect(Math.abs(left[0] - 100)).toBeLessThan(12);
   await launched.close();
 });
 
@@ -151,6 +203,20 @@ test("each page is printed on exactly one page, whatever its size", async () => 
     expect(Math.abs(pdf.sizes[i]![0] - width * 0.75)).toBeLessThanOrEqual(1);
     expect(Math.abs(pdf.sizes[i]![1] - height * 0.75)).toBeLessThanOrEqual(1);
   }
+  await launched.close();
+});
+
+test("dots are filled shapes, because Edge doesn't show lines without a length", async () => {
+  const launched = await launchApp({ notebook: 1 });
+  await launched.page.evaluate(() => window.folio.vault.changeNotebook("Test.folio", { paper: "dots" }).then(() => dispatchEvent(new Event("focus"))));
+  await expect(async () => expect((await exportAs(launched, "SVG image")).toString()).toContain("#a9b6d0")).toPass();
+  const svg = (await exportAs(launched, "SVG image")).toString();
+  const [dots] = svg.match(/<path [^>]*#a9b6d0[^>]*>/)!;
+  expect(dots).toContain('fill="#a9b6d0"');
+  expect(dots).not.toContain("stroke");
+  expect(dots.match(/M/g)!.length).toBeGreaterThan(2000);
+  const pdf = await exportAs(launched, "PDF");
+  expect(pdf.length).toBeLessThan(100_000);
   await launched.close();
 });
 

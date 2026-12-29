@@ -131,3 +131,29 @@
   color: inherit;
   font: inherit;
 }
+.dialog.deleted-pages {
+  width: min(640px, calc(100vw - 32px));
+}
+.deleted-pages ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 16px;
+  margin: 12px 0;
+  padding: 0;
+  list-style: none;
+}
+.deleted-pages li {
+  display: grid;
+  grid-template-rows: 1fr auto auto;
+  gap: 8px;
+}
+.deleted-pages img {
+  align-self: end;
+  width: 100%;
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+}
+.deleted-pages li span {
+  color: var(--ui-muted);
+  font-size: 13px;
+}

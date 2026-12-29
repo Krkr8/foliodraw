@@ -2,6 +2,9 @@ import { useEffect, useState } from "react";
 import type { Side } from "../../shared/types";
 import { ChevronIcon, MoreIcon, PlusIcon } from "../icons";
 
+/** Arabic and Persian keyboards have digits of their own. */
+const digitsIn = (text: string) => text.replace(/[٠-٩۰-۹]/g, (digit) => String(digit.charCodeAt(0) & 15)).replace(/\D/g, "");
+
 interface Props {
   /** Counts from 1. */
   number: number;
@@ -48,7 +51,7 @@ export function PageBar({ number, count, side, onTurn, onGo, onMenu }: Props) {
         aria-label="Page"
         value={typed ?? number}
         onFocus={(event) => event.target.select()}
-        onChange={(event) => setTyped(event.target.value.replace(/\D/g, ""))}
+        onChange={(event) => setTyped(digitsIn(event.target.value))}
         onKeyDown={(event) => {
           event.stopPropagation(); // digits choose tools in Excalidraw
           if (event.key === "Enter") go();

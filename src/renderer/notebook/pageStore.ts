@@ -5,6 +5,7 @@ import { orderKeys } from "../../shared/orderKeys";
 import { pagesOf, shift, slotAt, type Slot } from "../../shared/strip";
 import { withIds } from "../../shared/withIds";
 import type { Canvas } from "../editor/canvas";
+import { isErasing } from "../pen/partialEraser";
 
 /*
  * One Excalidraw canvas shows a notebook, but only the pages near the view are
@@ -43,8 +44,14 @@ export interface PageStore<S extends PageSession = PageSession> {
   changed(elements: readonly ExcalidrawElement[], state: AppState): boolean;
   /** Hands what changed on the canvas to the pages now. */
   sync(): void;
+  /** Adds a drawing from elsewhere, with its middle at a place on the canvas. One step to undo. */
+  add(elements: readonly ExcalidrawElement[], x: number, y: number): void;
   /** Pages were added, removed or moved. The page `keep` stays where it is in the window. */
   rearrange(slots: Slot[], keep?: string): Promise<void>;
+  /** Reads pages again that couldn't be read. */
+  retry(ids: readonly string[]): Promise<void>;
+  /** What's on a page now. */
+  shapesOn(pageId: string): ExcalidrawElement[];
   /** Saves everything. Rejects if that doesn't work. */
   flush(): Promise<void>;
   /** Call it before Excalidraw closes and throws its shapes away. */
@@ -106,11 +113,14 @@ export function createPageStore<S extends PageSession>({
   const sizes = new Map<string, number>();
   /** Pages undo could change. */
   const undoable = new Set<string>();
+  /** Pages that aren't loaded but have a shape lying on them, which is with the nearest loaded page until then. */
+  let awaited = new Set<string>();
   /** How many shapes left the canvas, but not Excalidraw's memory. */
   let leftovers = 0;
   let tooMuch = false;
   let closed = false;
 
+  const inUse = () => isHeld(api.getAppState()) || isErasing(api);
   /** Always the canvas itself: Excalidraw reports a change a moment after it happened. */
   const onCanvas = () => api.getSceneElementsIncludingDeleted();
   // What was there before a dropped drawing replaced it.
@@ -140,6 +150,10 @@ export function createPageStore<S extends PageSession>({
     timer = undefined;
     if (!pages.size) return;
     const elements = onCanvas();
+    if (isReplaced(elements)) {
+      if (!closed) undoReplacing(reported, elements);
+      return;
+    }
     const hash = hashElementsVersion(elements);
     if (!dirty && hash === seen.hash && elements.length === seen.count) return;
     seen = { hash, count: elements.length };
@@ -162,6 +176,10 @@ export function createPageStore<S extends PageSession>({
       return shapes;
     };
 
+    if (!held) {
+      const under = pagesOf(elements, slots);
+      awaited = new Set(elements.flatMap(({ id, isDeleted }) => (isDeleted || pages.has(under.get(id)!) ? [] : [under.get(id)!])));
+    }
     for (const element of elements) {
       gone.delete(element.id);
       const before = known.get(element.id);
@@ -202,25 +220,43 @@ export function createPageStore<S extends PageSession>({
     }
     // Until the other page is saved, the shape stays in this one's file.
     for (const [from, to] of moves) pages.get(from)!.session.saveAfter(pages.get(to)!.session);
+    if (awaited.size && !loading && nextToLoad()) work = loadAll();
+  };
+
+  /** Shapes never leave the canvas by themselves, deleted ones neither. If some are gone, something put another drawing in their place. */
+  const isReplaced = (elements: readonly ExcalidrawElement[]) => {
+    const there = new Set(elements.map(({ id }) => id));
+    for (const id of known.keys()) if (!there.has(id)) return true;
+    return false;
+  };
+
+  /** The canvas with a drawing added on top, its middle at x, y. Its shapes get new ids, so they can't clash with others. */
+  const withAdded = (before: readonly ExcalidrawElement[], drawing: readonly ExcalidrawElement[], x: number, y: number) => {
+    const added = drawing.filter(({ isDeleted }) => !isDeleted);
+    if (!added.length) return before;
+    const [left, top, right, bottom] = getCommonBounds(added);
+    const placed = withIds(added, new Map(added.map(({ id }) => [id, crypto.randomUUID()]))).map((element) => ({
+      ...element,
+      x: element.x + x - (left + right) / 2,
+      y: element.y + y - (top + bottom) / 2,
+    }));
+    const keys = orderKeys([...before.map(({ index }) => index), ...placed.map(() => null)]);
+    return [...before, ...placed.map((element, i) => ({ ...element, index: keys[before.length + i] }) as ExcalidrawElement)];
   };
 
   /**
-   * Excalidraw replaces the whole canvas with a drawing that's dropped on it,
-   * and goes to its place. In a notebook, that drawing is added to the page in
-   * view instead.
+   * Excalidraw replaced the whole canvas with another drawing. `dropDrawing.ts`
+   * keeps it from doing that; if it happens anyway, this puts everything back
+   * and adds the drawing instead. Undo would only replace it again.
    */
-  const addInstead = (before: readonly ExcalidrawElement[], now: readonly ExcalidrawElement[]) => {
+  const undoReplacing = (before: readonly ExcalidrawElement[], now: readonly ExcalidrawElement[]) => {
     const had = asMap(before);
-    const added = now.filter((element) => !element.isDeleted && had.get(element.id) !== element);
     const { width, height } = api.getAppState();
     const { scrollX, scrollY, zoom } = scroll;
-    const [left, top, right, bottom] = added.length ? getCommonBounds(added) : [0, 0, 0, 0];
-    const x = width / 2 / zoom.value - scrollX - (left + right) / 2;
-    const y = height / 2 / zoom.value - scrollY - (top + bottom) / 2;
-    const placed = withIds(added, new Map(added.map(({ id }) => [id, crypto.randomUUID()]))).map((element) => ({ ...element, x: element.x + x, y: element.y + y }));
-    const keys = orderKeys([...before.map(({ index }) => index), ...placed.map(() => null)]);
-    const elements = [...before, ...placed.map((element, i) => ({ ...element, index: keys[before.length + i] }) as ExcalidrawElement)];
-    put(elements, CaptureUpdateAction.IMMEDIATELY, { viewBackgroundColor: "transparent", scrollX, scrollY, zoom });
+    const added = now.filter((element) => had.get(element.id) !== element);
+    const elements = withAdded(before, added, width / 2 / zoom.value - scrollX, height / 2 / zoom.value - scrollY);
+    put(elements, CaptureUpdateAction.NEVER, { viewBackgroundColor: "transparent", scrollX, scrollY, zoom });
+    clearUndo();
     dirty = true;
   };
 
@@ -328,7 +364,7 @@ export function createPageStore<S extends PageSession>({
   const forgetLeftovers = () => {
     if (leftovers < (undoable.size ? FORGET_UNDO_AFTER : FORGET_AFTER)) return;
     const state = api.getAppState();
-    if (isHeld(state) || state.editingTextElement || state.openDialog) return;
+    if (inUse() || state.editingTextElement || state.openDialog) return;
     sync();
     const elements = onCanvas();
     api.resetScene();
@@ -385,12 +421,13 @@ export function createPageStore<S extends PageSession>({
     const { middle, inView, wanted } = around(view);
     let room = MOST_SHAPES;
     for (const id of wanted) if (pages.has(id)) room -= sizes.get(id)!;
-    return wanted.find((id) => {
+    const canLoad = (id: string) => {
       if (pages.has(id) || failed.has(id)) return false;
       if (id === middle || (sizes.get(id) ?? 0) <= room) return true;
       tooMuch ||= inView.has(id);
       return false;
-    });
+    };
+    return wanted.find(canLoad) ?? [...awaited].find((id) => slotOf(id) && canLoad(id));
   };
 
   const loadPage = async (pageId: string) => {
@@ -442,8 +479,8 @@ export function createPageStore<S extends PageSession>({
       const before = reported;
       reported = elements;
       timer ??= setTimeout(sync, SYNC_MS);
-      if (state.viewBackgroundColor !== "transparent") {
-        addInstead(before, elements);
+      if (elements !== before && isReplaced(elements)) {
+        undoReplacing(before, elements);
         return false;
       }
       const { scrollX, scrollY, zoom } = state;
@@ -451,10 +488,30 @@ export function createPageStore<S extends PageSession>({
       return true;
     },
     sync,
+    add(drawing, x, y) {
+      sync();
+      put(withAdded(onCanvas(), drawing, x, y), CaptureUpdateAction.IMMEDIATELY);
+      dirty = true;
+      sync();
+    },
+    async retry(ids) {
+      if (ids.map((id) => failed.delete(id)).includes(true) && view) await show(view);
+    },
+    shapesOn(pageId) {
+      sync();
+      return onCanvas().filter(({ id, isDeleted }) => !isDeleted && known.get(id)?.pageId === pageId);
+    },
     async rearrange(next, keep) {
-      while (!closed && isHeld(api.getAppState())) await new Promise((done) => setTimeout(done, 50));
+      while (!closed && inUse()) await new Promise((done) => setTimeout(done, 50));
       if (closed) return;
       sync();
+      // A shape over a page that isn't loaded would move along with the wrong one.
+      for (let tries = 0; tries < 10 && awaited.size && (loading || nextToLoad()); tries++) {
+        await (loading ? work : (work = loadAll()));
+        while (!closed && inUse()) await new Promise((done) => setTimeout(done, 50));
+        if (closed) return;
+        sync();
+      }
       failed.clear(); // perhaps they can be read now
       const before = new Map(slots.map((slot) => [slot.id, slot]));
       const after = new Map(next.map((slot) => [slot.id, slot]));
@@ -471,6 +528,8 @@ export function createPageStore<S extends PageSession>({
           const [from, to] = [before.get(pageId)!, after.get(pageId)!];
           return { ...element, x: element.x + to.x - from.x, y: element.y + to.y - from.y };
         });
+        // Excalidraw's undo notices a new place only for shapes that are new to it. Otherwise it would later put them back to the old one.
+        put(onCanvas().filter(({ id }) => !moved.has(known.get(id)?.pageId ?? "")));
         put(elements, undefined, { scrollY: api.getAppState().scrollY - down });
       }
       dirty = true;

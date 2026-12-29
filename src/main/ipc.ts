@@ -74,6 +74,7 @@ export function registerIpc({ settings, library, updater, vaults }: { settings: 
     "readPageIfChanged",
     "writePage",
     "addPage",
+    "deletedPages",
     "movePage",
     "changePage",
     "changeNotebook",

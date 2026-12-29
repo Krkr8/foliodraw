@@ -17,8 +17,9 @@ export function Editor({ path }: { path: string }) {
     const open = async () => {
       const document = await window.folio.vault.open(path);
       const { kind, id } = document.document;
-      const { skipped, pages } = document;
+      const { skipped, unreadable, pages } = document;
       const notices = skipped.length ? [`This ${kind}'s folder has files FolioDraw doesn't use, perhaps second copies from a sync program: ${skipped.join(", ")}`] : [];
+      if (unreadable.length) notices.push(`${unreadable.length === 1 ? "One page" : `${unreadable.length} pages`} of this ${kind} can't be read right now. The files are still in its folder.`);
       if (kind === "notebook") {
         if (!current) return;
         setOpened({ kind, document });

@@ -11,6 +11,10 @@ export interface PartialEraser {
   end(): void;
 }
 
+const erasing = new WeakSet<ExcalidrawImperativeAPI>();
+/** True while parts of strokes are being erased. Nothing else may move shapes then: the eraser remembers where they were. */
+export const isErasing = (api: ExcalidrawImperativeAPI) => erasing.has(api);
+
 const newer = <T extends ExcalidrawElement>(element: T, changes: Partial<T>): T => ({
   ...element,
   ...changes,
@@ -79,6 +83,7 @@ export function createPartialEraser(host: HTMLElement, api: ExcalidrawImperative
       return ring !== null;
     },
     start(event) {
+      erasing.add(api);
       originals = new Map();
       pieces = new Set();
       path = [toScene(event.clientX, event.clientY)];
@@ -97,6 +102,7 @@ export function createPartialEraser(host: HTMLElement, api: ExcalidrawImperative
       erase();
       ring.remove();
       ring = null;
+      erasing.delete(api);
       if (!originals.size) return;
       const after = api.getSceneElementsIncludingDeleted();
       // Excalidraw leaves shapes out of the undo step that are already on the

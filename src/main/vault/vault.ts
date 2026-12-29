@@ -8,6 +8,7 @@ import { mergeHeads } from "../../shared/stamped";
 import { A4 } from "../../shared/strip";
 import type {
   Asset,
+  DeletedPage,
   DocumentFile,
   DocumentKind,
   LoadedPage,
@@ -28,7 +29,7 @@ import { History } from "./history";
 import { checkId, isId } from "./ids";
 import { BadName, checkName, DOCUMENT_ENDING, nameKey } from "./names";
 import { headIn, readHead } from "./pageHead";
-import { byPosition, positionAfter } from "./positions";
+import { byPosition, positionAfter } from "../../shared/positions";
 
 /** FolioDraw's own folder inside the vault. */
 export const OWN_FOLDER = ".foliodraw";
@@ -213,20 +214,55 @@ export class Vault {
     const document = await this.ownIds(path, await this.readDocument(path));
     const folder = join(this.locate(path), "pages");
     const skipped: string[] = [];
+    const unreadable: string[] = [];
+    let problem: unknown;
     const heads = await Promise.all(
       (await readdir(folder))
         .filter((name) => name.endsWith(".json") && !name.startsWith(".") && !name.includes(DAMAGED))
         .map(async (name): Promise<PageHead[]> => {
           const pageId = name.slice(0, -".json".length);
           // Names like "<id>-LAPTOP.json" or "<id>.sync-conflict-….json" are other programs' second copies.
-          const head = isId(pageId) ? await this.headOf(join(folder, name), pageId) : null;
+          const head = isId(pageId)
+            ? await this.headOf(join(folder, name), pageId).catch((error) => {
+                if ((error as NodeJS.ErrnoException).code === "ENOENT") return; // just taken away
+                problem = error;
+                unreadable.push(pageId);
+              })
+            : null;
+          if (head === undefined) return [];
           if (head?.id !== pageId || head.docId !== document.id) return (skipped.push(name), []);
           return [head];
         }),
     );
     const pages = heads.flat();
-    if (!pages.length) throw new DamagedPage("None of its pages can be read");
-    return { path, document, pages: pages.filter((page) => !page.deleted.v).sort(byPosition), skipped: skipped.sort() };
+    if (!pages.length) throw problem ?? new DamagedPage("None of its pages can be read");
+    const there = pages.filter((page) => !page.deleted.v).sort(byPosition);
+    if (!there.length) {
+      if (problem) throw problem;
+      // Two devices can each delete the other's last page.
+      const { size, paper } = pages[0]!;
+      there.push((await this.writeNewPage(path, document, "a0", { size: size?.v, paper: paper?.v })).head);
+    }
+    return { path, document, pages: there, skipped: skipped.sort(), unreadable: unreadable.sort() };
+  }
+
+  /** Deleted pages stay in the notebook's folder. The last one deleted comes first. */
+  async deletedPages(path: string): Promise<DeletedPage[]> {
+    const folder = join(this.locate(path), "pages");
+    const { id } = await this.readDocument(path);
+    const pages = await Promise.all(
+      (await readdir(folder)).map(async (name): Promise<DeletedPage[]> => {
+        const pageId = name.replace(/\.json$/, "");
+        if (!isId(pageId)) return [];
+        try {
+          const head = await readHead(join(folder, name));
+          return head.deleted.v && head.id === pageId && head.docId === id ? [{ head, time: (await stat(join(folder, name))).mtimeMs }] : [];
+        } catch {
+          return []; // there may be others
+        }
+      }),
+    );
+    return pages.flat().sort((a, b) => b.time - a.time);
   }
 
   /** A page's details. For a damaged page they come from its history, like the page itself when it's read. */
@@ -330,14 +366,18 @@ export class Vault {
     return this.inTurn(docPath, async () => {
       const { document, pages } = await this.open(docPath);
       const { position, moved } = positionAfter(pages, after);
-      const page = this.newPage(document, position, details);
       const others = await this.reposition(docPath, moved);
-      const text = JSON.stringify(page);
-      const path = `${docPath}/pages/${page.folio.id}.json`;
-      this.written.set(path, digest(text));
-      await writeAtomic(this.locate(path), text);
-      return [{ head: page.folio, rev: digest(text) }, ...others];
+      return [await this.writeNewPage(docPath, document, position, details), ...others];
     });
+  }
+
+  private async writeNewPage(docPath: string, document: DocumentFile, position: string, details?: { size?: PageSize; paper?: PaperStyle | null }): Promise<PageChange> {
+    const page = this.newPage(document, position, details);
+    const text = JSON.stringify(page);
+    const path = `${docPath}/pages/${page.folio.id}.json`;
+    this.written.set(path, digest(text));
+    await writeAtomic(this.locate(path), text);
+    return { head: page.folio, rev: digest(text) };
   }
 
   /** Puts a page after another one, or first. Returns every page that got a new position. */
@@ -367,7 +407,7 @@ export class Vault {
         const { page, rev } = await this.readOrRecover(docPath, pageId);
         const head = this.stampChanges(page.folio, changes);
         const result = await this.write(docPath, { ...page, folio: head }, rev);
-        if (!("conflict" in result)) return { head, rev: result.rev };
+        if (!("conflict" in result)) return { head, rev: result.rev, was: rev };
       }
       throw new Error("Another program keeps changing this file");
     });

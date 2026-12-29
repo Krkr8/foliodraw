@@ -86,6 +86,7 @@ let slots: Slot[];
 let sessions: Map<string, FakeSession>;
 let onDisk: Record<string, ExcalidrawElement[]>;
 let closed: string[];
+let broken = true;
 
 const ids = (n: number) => Array.from({ length: n }, (_, i) => `p${String(i).padStart(3, "0")}`);
 /** Shows these pages, as if the window were exactly over them. */
@@ -116,7 +117,7 @@ function start(count: number, disk: Record<string, ExcalidrawElement[]> = {}) {
     api: canvas.api,
     slots,
     async load(id) {
-      if (id === "broken") throw new Error("damaged");
+      if (id === "broken" && broken) throw new Error("damaged");
       const session: FakeSession = {
         saved: [],
         order: [],
@@ -141,7 +142,10 @@ function start(count: number, disk: Record<string, ExcalidrawElement[]> = {}) {
   });
 }
 
-beforeEach(() => void (nonce = 1));
+beforeEach(() => {
+  nonce = 1;
+  broken = true;
+});
 
 describe("loading", () => {
   it("shows the pages in view and two on each side, at their place", async () => {
@@ -189,6 +193,73 @@ describe("loading", () => {
     expect(canvas.clear).toHaveBeenCalled();
     expect(store.loaded()).not.toContain("p001");
     expect(canvas.elements.length).toBeLessThanOrEqual(8000);
+  });
+  describe("a shape put on a page that isn't loaded", () => {
+    const settled = () => new Promise((done) => setTimeout(done, 20));
+    const begin = async () => {
+      start(20, { p005: [shape("a", 100, 100)], p012: [shape("there")] });
+      await look(5);
+      expect(store.loaded()).not.toContain("p012");
+      change("a", { y: onCanvas("a").y + 7 * STEP });
+    };
+    it("makes that page load, and goes there", async () => {
+      await begin();
+      await settled();
+      expect(live("p012").sort()).toEqual(["a", "there"]);
+      expect(live("p005")).toEqual([]);
+      expect(sessions.get("p012")!.current.find(({ id }) => id === "a")).toMatchObject({ x: 100, y: 100 });
+    });
+    it("goes there before pages move", async () => {
+      await begin();
+      const [first, ...rest] = ids(20);
+      await store.rearrange(layout([...rest, first!].map(head)), "p005");
+      await settled();
+      expect(live("p012").sort()).toEqual(["a", "there"]);
+      expect(live("p005")).toEqual([]);
+    });
+    it("goes there after the notebook was closed and opened again", async () => {
+      await begin();
+      store.close();
+      expect(live("p007")).toEqual(["a"]); // the nearest page that was loaded
+      const disk = onDisk;
+      start(20, disk);
+      await look(5);
+      await settled();
+      expect(live("p012").sort()).toEqual(["a", "there"]);
+    });
+    it("stays with the nearest one if that page can't be read", async () => {
+      start(3, { p000: [shape("a", 100, 100)] });
+      slots = layout(["p000", "p001", "p002", "p003", "p004", "broken"].map(head));
+      await store.rearrange(slots);
+      await look(0);
+      change("a", { y: onCanvas("a").y + 5 * STEP });
+      await settled();
+      expect(store.failed.has("broken")).toBe(true);
+      expect([...sessions.keys()].flatMap((id) => live(id))).toEqual(["a"]);
+    });
+  });
+  it("tries a page again that couldn't be read", async () => {
+    start(3);
+    slots = layout(["p000", "broken", "p002"].map(head));
+    await store.rearrange(slots);
+    await look(0, 2);
+    broken = false;
+    await store.retry(["p000", "broken"]);
+    expect(store.loaded()).toEqual(["p000", "broken", "p002"]);
+    expect(store.failed.size).toBe(0);
+  });
+  it("puts everything back when another drawing replaces the canvas", async () => {
+    start(3, { p000: [shape("a", 10, 10), shape("b", 20, 20)], p001: [shape("c")] });
+    await look(0, 1);
+    for (const drawing of [[], [shape("a", 500, 500), shape("new", 600, 600)]]) {
+      canvas.set(drawing.map((element, i) => ({ ...element, index: `a${i}` }) as never));
+      notify();
+      expect(live("p000")).toEqual(expect.arrayContaining(["a", "b"]));
+      expect(onCanvas("a")).toMatchObject({ x: 10 - 397, y: 10 });
+      expect(live("p001")).toContain("c");
+      expect(canvas.clear).toHaveBeenCalled();
+    }
+    expect([...live("p000"), ...live("p001"), ...live("p002")]).toHaveLength(3 + 2);
   });
   describe("on a long way", () => {
     const full = () => Object.fromEntries(ids(80).map((id) => [id, Array.from({ length: 1000 }, (_, i) => shape(`${id}-${i}`))]));

@@ -147,9 +147,11 @@ export class Session {
   }
 
   /** The vault changed the page's details, such as its position. */
-  headChanged({ head, rev }: PageChange) {
+  headChanged({ head, rev, was }: PageChange) {
     this.page = { ...this.page, folio: mergeHeads(this.page.folio, head) };
-    this.rev = rev;
+    if (was === this.rev) this.rev = rev;
+    // Another program had changed the page too, and only the vault has seen that.
+    else void this.check().catch(() => {}); // the next save finds it as well
   }
 
   /** Saves now. Rejects if that doesn't work. */

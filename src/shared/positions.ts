@@ -1,5 +1,5 @@
 import { generateNKeysBetween } from "fractional-indexing";
-import type { PageHead } from "../../shared/types";
+import type { PageHead } from "./types";
 
 /** By position, then by id, so every device shows the same order. */
 export function byPosition(a: PageHead, b: PageHead): number {

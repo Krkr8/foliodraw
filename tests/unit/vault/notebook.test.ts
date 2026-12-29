@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -136,4 +136,41 @@ it("reads a page again only if it changed", async () => {
   expect(await vault.readPageIfChanged(path, first.id, rev)).toBeNull();
   await vault.changePage(path, first.id, { paper: "dots" });
   expect(await vault.readPageIfChanged(path, first.id, rev)).toMatchObject({ page: { folio: { paper: { v: "dots" } } } });
+});
+
+describe("when something is wrong with a page's file", () => {
+  it.skipIf(process.platform === "win32")("opens the others and names the one that can't be read now", async () => {
+    const [{ head: second }] = await vault.addPage(path, first.id);
+    await chmod(pageFile(second.id), 0);
+    const { pages, unreadable } = await vault.open(path);
+    expect(pages.map(({ id }) => id)).toEqual([first.id]);
+    expect(unreadable).toEqual([second.id]);
+    await chmod(pageFile(first.id), 0);
+    await expect(vault.open(path)).rejects.toThrow();
+    await chmod(pageFile(first.id), 0o600);
+    await chmod(pageFile(second.id), 0o600);
+    expect(await order()).toEqual([first.id, second.id]);
+    expect((await vault.open(path)).unreadable).toEqual([]);
+  });
+  it("gives a notebook a page if two devices deleted all of them", async () => {
+    await vault.changePage(path, first.id, { deleted: true });
+    const { pages } = await vault.open(path);
+    expect(pages).toHaveLength(1);
+    expect(pages[0]!.id).not.toBe(first.id);
+    expect(await order()).toEqual([pages[0]!.id]);
+  });
+});
+
+it("lists deleted pages, the last one first, and brings them back", async () => {
+  const [{ head: second }] = await vault.addPage(path, first.id);
+  const [{ head: third }] = await vault.addPage(path, second.id);
+  expect(await vault.deletedPages(path)).toEqual([]);
+  await vault.changePage(path, third.id, { deleted: true });
+  await new Promise((done) => setTimeout(done, 20));
+  await vault.changePage(path, second.id, { deleted: true });
+  const deleted = await vault.deletedPages(path);
+  expect(deleted.map(({ head }) => head.id)).toEqual([second.id, third.id]);
+  expect(Math.abs(deleted[0]!.time - Date.now())).toBeLessThan(5000);
+  await vault.changePage(path, third.id, { deleted: false });
+  expect(await order()).toEqual([first.id, third.id]);
 });

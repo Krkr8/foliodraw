@@ -13,6 +13,14 @@ const random = (seed: number) => () => {
 };
 
 const PAGES = 12;
+/** Which page every shape on the canvas is on, by the ids of both, and whether it lies above the first or below the last. */
+const pagesOnCanvas = (page: Page) =>
+  page.evaluate(() => {
+    const slots = (window as unknown as { __slots(): { id: string; y: number; height: number }[] }).__slots();
+    const [first, last] = [slots[0]!, slots.at(-1)!];
+    const pageAt = (y: number) => slots.reduce((best, slot) => (Math.abs(slot.y + slot.height / 2 - y) < Math.abs(best.y + best.height / 2 - y) ? slot : best)).id;
+    return Object.fromEntries(window.__excalidraw.getSceneElements().map(({ id, y, height }) => [id, { on: pageAt(y + height / 2), isOutside: y + height / 2 < first.y || y + height / 2 > last.y + last.height }]));
+  });
 const liveIds = (page: Page) => page.evaluate(() => window.__excalidraw.getSceneElements().map(({ id }) => id));
 /** Two frames: Excalidraw has drawn the change and told everyone. */
 const settled = (page: Page) => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
@@ -48,6 +56,21 @@ for (const seed of (process.env.SEEDS ?? "1,2,3").split(",").map(Number))
     const { page, close } = await launchApp({ userData });
     const expected = new Set<string>();
     const log: string[] = [];
+    /** Every page a shape was put on by someone. Undo may bring it back to any of them, and to no other. */
+    const allowed = new Map<string, Set<string>>();
+    /** Shapes outside all pages. When a page comes there, they lie on it, and belong to it from then on. */
+    const outside = new Set<string>();
+    const allow = async (id: string) => {
+      const place = (await pagesOnCanvas(page))[id];
+      if (!place) return;
+      allowed.set(id, (allowed.get(id) ?? new Set()).add(place.on));
+      if (place.isOutside) outside.add(id);
+    };
+    const checkPages = async () => {
+      for (const [id, { on }] of Object.entries(await pagesOnCanvas(page))) {
+        if (allowed.has(id) && !outside.has(id)) expect([...allowed.get(id)!], `${id} is on a page nobody put it on\n${log.join("\n")}`).toContain(on);
+      }
+    };
 
     for (let step = 0; step < 90; step++) {
       const action = next();
@@ -55,11 +78,13 @@ for (const seed of (process.env.SEEDS ?? "1,2,3").split(",").map(Number))
       if (action < 0.35 || (action < 0.55 && !mine.length)) {
         await change(page, "add", `mine-${step}`, next() * 4000 - 2000);
         expected.add(`mine-${step}`);
+        await allow(`mine-${step}`);
         log.push(`+mine-${step}`);
       } else if (action < 0.48) {
         const id = pick(mine);
         const by = pick([-2, -1, 1, 2]) * STEP;
         await change(page, "move", id, by);
+        await allow(id);
         log.push(`${id} by ${by / STEP}`);
       } else if (action < 0.55) {
         const id = pick(mine);
@@ -76,6 +101,7 @@ for (const seed of (process.env.SEEDS ?? "1,2,3").split(",").map(Number))
         for (const id of back) expected.add(id);
         for (const id of gone) expected.delete(id);
         log.push(`${key} +${back} -${gone}`);
+        await checkPages();
       } else if (action < 0.84) {
         const to = Math.floor(next() * PAGES);
         await page.evaluate((scrollY) => window.__excalidraw.updateScene({ appState: { scrollY } }), 100 - to * STEP);
@@ -96,6 +122,7 @@ for (const seed of (process.env.SEEDS ?? "1,2,3").split(",").map(Number))
           continue; // Windows: the file is in use
         }
         expected.add(id);
+        allowed.set(id, new Set([content.folio.id]));
         log.push(`outside +${id}`);
       } else if (action < 0.96) {
         // Another device's page order arrives.
@@ -118,5 +145,11 @@ for (const seed of (process.env.SEEDS ?? "1,2,3").split(",").map(Number))
 
     const files = await pagesOnDisk(vault);
     expect(files).toHaveLength(PAGES);
+    // If the app closes before the page below is loaded, a shape there is saved with the page above, at a place that reaches down to it.
+    for (const [i, file] of files.entries())
+      for (const { id, y, height } of live(file)) {
+        const under = Math.min(PAGES - 1, Math.max(0, Math.floor((i * STEP + y + height / 2 + 12) / STEP)));
+        if (!outside.has(id)) expect([...allowed.get(id)!], `${id} was saved at a place nobody put it\n${log.join("\n")}`).toContain(files[under]!.folio.id);
+      }
     expect(files.flatMap((file) => live(file).map(({ id }) => id)).sort(), log.join("\n")).toEqual([...expected].sort());
   });

@@ -5,6 +5,7 @@ import { APP_ORIGIN, registerAppScheme, serveApp } from "./appProtocol";
 import { guardClose } from "./closeGuard";
 import { registerIpc } from "./ipc";
 import { LibraryStore } from "./library";
+import { stopPrinting } from "./pdf";
 import { SettingsStore } from "./settings";
 import { Updater } from "./update/updater";
 import { VaultHolder } from "./vault/holder";
@@ -41,7 +42,10 @@ function createWindow(onKeptOpen: () => void) {
   window.once("ready-to-show", () => window?.show());
   window.on("close", () => window && saveWindowState(stateFile, window));
   guardClose(window, onKeptOpen);
-  window.on("closed", () => (window = null));
+  window.on("closed", () => {
+    window = null;
+    stopPrinting();
+  });
 
   const { webContents } = window;
   webContents.setWindowOpenHandler(({ url }) => {

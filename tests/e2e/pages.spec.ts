@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { writeFile } from "node:fs/promises";
+import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Vault } from "../../src/main/vault/vault";
 import { launchApp, tempDir } from "./app";
@@ -225,5 +225,179 @@ test("messages don't cover the page bar in a small window", async () => {
   expect(message.y + message.height).toBeLessThanOrEqual(pages.y);
   await button(page, "Add page").click();
   await at(page, "2 / 2");
+  await close();
+});
+
+/** Where the writing is: [page, its middle on that page] for everything on disk. */
+const places = async (vault: string) =>
+  (await pagesOnDisk(vault)).flatMap((page, i) => live(page).map(({ x, y, width, height }) => [i + 1, Math.round((x + width / 2) / 10) * 10, Math.round((y + height / 2) / 10) * 10]));
+
+test("undo after pages moved puts writing back on its own page", async () => {
+  const vault = await tempDir();
+  const { page, close } = await launchApp({ vault, notebook: 3 });
+  await goTo(page, 2);
+  await stroke(page, 2, [200, 300], [400, 300]);
+  await expect.poll(() => places(vault)).toEqual([[2, 300, 300]]);
+  await menu(page, "Add page before");
+  await at(page, "2 / 4");
+  await page.waitForTimeout(400); // it scrolls to the new page
+  await goTo(page, 3);
+  const shape = await onScreen(page, 3, 300, 300);
+
+  await page.keyboard.press("v");
+  await page.mouse.click(shape.x, shape.y);
+  await page.keyboard.press("Delete");
+  await expect.poll(() => places(vault)).toEqual([]);
+  await page.keyboard.press("Control+z");
+  await expect.poll(() => places(vault)).toEqual([[3, 300, 300]]);
+
+  await page.mouse.move(shape.x, shape.y);
+  await page.mouse.down();
+  await page.mouse.move(shape.x, shape.y + 100, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(() => places(vault)).toEqual([[3, 300, 400]]);
+  await page.keyboard.press("Control+z");
+  await expect.poll(() => places(vault)).toEqual([[3, 300, 300]]);
+  await close();
+  expect(await places(vault)).toEqual([[3, 300, 300]]);
+});
+
+test("pages wait to move until the eraser is lifted, and undo brings the stroke back", async () => {
+  const vault = await tempDir();
+  const { page, close } = await launchApp({ vault, notebook: 2 });
+  await goTo(page, 2);
+  await stroke(page, 2, [200, 300], [500, 300]);
+  await expect.poll(() => places(vault)).toEqual([[2, 350, 300]]);
+  await page.keyboard.press("e");
+  const [from, to] = [await onScreen(page, 2, 350, 260), await onScreen(page, 2, 350, 340)];
+  await sendPointer(page, "down", from);
+  await sendPointer(page, "move", to);
+  // Another device adds a page in front in the middle of it.
+  await new Vault(vault, "other").addPage("Test.folio", null);
+  await page.waitForTimeout(700);
+  await sendPointer(page, "up", to);
+  await at(page, "3 / 3");
+  await expect.poll(async () => (await places(vault)).length).toBe(2);
+  await page.keyboard.press("Control+z");
+  await page.waitForTimeout(300);
+  await close();
+  // Undo may be gone once pages moved, but nothing lands on another page.
+  const now = await places(vault);
+  expect(now.every(([number, , y]) => number === 3 && y === 300)).toBe(true);
+  expect([1, 2]).toContain(now.length);
+});
+
+test("moving a page keeps what another program just changed on it", async () => {
+  const vault = await tempDir();
+  const { page, close } = await launchApp({ vault, notebook: 2 });
+  await at(page, "1 / 2");
+  await button(page, "Page menu").click();
+  const [first] = await pagesOnDisk(vault);
+  const file = join(vault, "Test.folio/pages", `${first!.folio.id}.json`);
+  const outside = { id: "outside", type: "rectangle", x: 100, y: 500, width: 50, height: 50, version: 1, versionNonce: 1, isDeleted: false };
+  await writeFile(file, JSON.stringify({ ...first, elements: [outside] }));
+  await page.getByRole("menuitem", { name: "Move down", exact: true }).click();
+  await at(page, "2 / 2");
+  await stroke(page, 2, [200, 300], [400, 300]);
+  await close();
+  expect((await pagesOnDisk(vault)).map((page) => live(page).map(({ type }) => type).sort())).toEqual([[], ["freedraw", "rectangle"]]);
+});
+
+test("select all takes only the page in view", async () => {
+  const vault = await tempDir();
+  const { page, close } = await launchApp({ vault, notebook: 3 });
+  for (const number of [1, 2, 3]) {
+    await goTo(page, number);
+    await stroke(page, number, [200, 300], [400, 300]);
+  }
+  const counted = async (expected: number[]) => expect.poll(() => counts(vault)).toEqual(expected);
+  await counted([1, 1, 1]);
+  await goTo(page, 2);
+  await page.keyboard.press("v");
+  await page.keyboard.press("Control+a");
+  await page.keyboard.press("Delete");
+  await counted([1, 0, 1]);
+  await page.keyboard.press("Control+z");
+  await counted([1, 1, 1]);
+  await page.keyboard.press("Escape");
+  const { x, y } = await onScreen(page, 2, 600, 500);
+  await page.mouse.click(x, y, { button: "right" });
+  await page.getByText("Select all").click();
+  await expect(page.getByText("Select all")).toBeHidden();
+  await page.keyboard.press("Delete");
+  await counted([1, 0, 1]);
+  await close();
+});
+
+test("deleted pages can be brought back later", async () => {
+  const vault = await tempDir();
+  const { page, close } = await launchApp({ vault, notebook: 3 });
+  await stroke(page, 1, [200, 300], [400, 300]);
+  await expect.poll(() => counts(vault)).toEqual([1, 0, 0]);
+  await menu(page, "Delete page");
+  await at(page, "1 / 2");
+  await menu(page, "Delete page"); // an empty one
+  await at(page, "1 / 1");
+  await menu(page, "Deleted pages…");
+  const dialog = page.getByRole("dialog", { name: "Deleted pages" });
+  await expect(dialog.getByRole("listitem")).toHaveCount(1); // nobody misses an empty page
+  await expect(dialog.getByRole("img")).toBeVisible();
+  await dialog.getByRole("button", { name: "Bring back" }).click();
+  await expect(dialog).toBeHidden();
+  await at(page, "1 / 2");
+  expect(await counts(vault)).toEqual([1, 0]);
+  await menu(page, "Deleted pages…");
+  await expect(dialog).toContainText("There are no deleted pages with something on them.");
+  await close();
+});
+
+test("holding Page Down doesn't add pages, and Arabic digits go to a page", async () => {
+  const { page, close } = await launchApp({ notebook: 4 });
+  await page.keyboard.down("PageDown");
+  for (let i = 0; i < 25; i++) {
+    await page.waitForTimeout(60);
+    await page.keyboard.down("PageDown"); // repeats
+  }
+  await page.keyboard.up("PageDown");
+  await at(page, "4 / 4");
+  await page.waitForTimeout(400);
+  await at(page, "4 / 4");
+  for (const digits of ["٣", "۳"]) {
+    await bar(page).getByRole("textbox").fill(digits);
+    await page.keyboard.press("Enter");
+    await at(page, "3 / 4");
+    await goTo(page, 1);
+  }
+  await close();
+});
+
+test("a page that was damaged shows up once its file is good again", async () => {
+  const vault = await tempDir();
+  const files = new Vault(vault, "other");
+  const path = await files.createDocument("", "Test", "notebook");
+  const [first] = (await files.open(path)).pages;
+  const [{ head: second }] = await files.addPage(path, first!.id);
+  await files.idle();
+  const file = join(vault, path, "pages", `${second.id}.json`);
+  const good = JSON.stringify({ ...(await pagesOnDisk(vault))[1]!, elements: [{ id: "a", type: "rectangle", x: 100, y: 100, width: 50, height: 50, version: 1, versionNonce: 1, isDeleted: false }] });
+  await writeFile(file, good.slice(0, -40));
+  await rm(join(vault, ".foliodraw", "history"), { recursive: true, force: true });
+  const userData = await tempDir();
+  await writeFile(join(userData, "settings.json"), JSON.stringify({ vault, recent: [path] }));
+  const { page, close } = await launchApp({ userData });
+  await expect(page.getByRole("status", { name: "Recovered" })).toContainText("Page 2 can't be read");
+  await writeFile(file, good);
+  await expect.poll(() => page.evaluate(() => window.__excalidraw.getSceneElements().length)).toBe(1);
+  await close();
+});
+
+test("search isn't offered where it would miss most pages", async () => {
+  const { page, close } = await launchApp({ notebook: 1 });
+  await page.keyboard.press("Control+f");
+  await page.waitForTimeout(200);
+  expect(await page.evaluate(() => window.__excalidraw.getAppState().openSidebar)).toBeNull();
+  await page.getByTestId("main-menu-trigger").click();
+  await expect(page.getByText("Export…")).toBeVisible();
+  await expect(page.getByText("Find on canvas")).toHaveCount(0);
   await close();
 });

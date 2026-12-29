@@ -89,7 +89,8 @@ export function Board({ start, onReady, onChange, exportSource, page, hasBackgro
             Export…
           </MainMenu.Item>
           {menu}
-          <MainMenu.DefaultItems.SearchMenu />
+          {/* In a notebook it would find only what is on the pages near the view. */}
+          {hasBackground && <MainMenu.DefaultItems.SearchMenu />}
           <MainMenu.Item icon={<HistoryIcon />} onSelect={() => setHistoryOf(page())}>Version history</MainMenu.Item>
           <MainMenu.DefaultItems.Help />
           {hasBackground && <MainMenu.DefaultItems.ClearCanvas />}
