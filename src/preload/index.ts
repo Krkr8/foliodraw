@@ -29,6 +29,10 @@ const bridge: FolioBridge = {
       );
     }),
   saveAs: ask("saveAs"),
+  pdf: {
+    print: ask("pdf:print"),
+    finish: ask("pdf:finish"),
+  },
   library: {
     get: ask("library:get"),
     set: ask("library:set"),

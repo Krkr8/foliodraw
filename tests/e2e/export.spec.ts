@@ -1,8 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
-import { launchApp, tempDir, type LaunchedApp } from "./app";
+import { launchApp, tempDir } from "./app";
 import { drawRectangle } from "./draw";
+import { exportAs, readPdf } from "./exporting";
 
 async function write(page: Page, text: string) {
   await page.keyboard.press("t");
@@ -11,25 +10,6 @@ async function write(page: Page, text: string) {
   await page.keyboard.press("Escape");
 }
 
-/** Exports through the menu and answers the "Save as" window with a file in a test folder. */
-async function exportAs({ app, page }: LaunchedApp, format: string, change?: (dialog: ReturnType<Page["getByRole"]>) => Promise<unknown>) {
-  const folder = await tempDir();
-  await app.evaluate(({ dialog }, folder) => {
-    dialog.showSaveDialog = (async (...args: unknown[]) => {
-      const { defaultPath } = args.at(-1) as { defaultPath: string };
-      return { canceled: false, filePath: `${folder}/${defaultPath.split(/[\\/]/).at(-1)}` };
-    }) as never;
-  }, folder);
-  await page.getByTestId("main-menu-trigger").click();
-  await page.getByText("Export…").click();
-  const dialog = page.getByRole("dialog", { name: "Export" });
-  await dialog.getByRole("radio", { name: format }).check();
-  await change?.(dialog);
-  await dialog.getByRole("button", { name: "Save" }).click();
-  await expect(dialog).toBeHidden({ timeout: 20_000 }); // the largest pictures take a few seconds
-  const end = { "PNG image": "png", "SVG image": "svg", "Excalidraw file": "excalidraw" }[format];
-  return readFile(join(folder, `Test.${end}`));
-}
 const png = (file: Buffer) => ({ width: file.readUInt32BE(16), height: file.readUInt32BE(20) });
 
 test("Arabic text uses the app's handwriting font, without internet", async () => {
@@ -161,4 +141,25 @@ test("the shape library is kept between starts", async () => {
     });
   await expect.poll(items).toEqual(["box"]);
   await second.close();
+});
+
+test("exports a whiteboard as a PDF page of its size", async () => {
+  const launched = await launchApp();
+  const { page } = launched;
+  await drawRectangle(page, 500, 300);
+  await write(page, "Hello");
+  const { width, height } = await page.evaluate(() => {
+    const shapes = window.__excalidraw.getSceneElements();
+    const [left, top] = [Math.min(...shapes.map((e) => e.x)), Math.min(...shapes.map((e) => e.y))];
+    return { width: Math.max(...shapes.map((e) => e.x + e.width)) - left, height: Math.max(...shapes.map((e) => e.y + e.height)) - top };
+  });
+  const file = await exportAs(launched, "PDF");
+  expect(file.fileName).toBe("Test.pdf");
+  const pdf = await readPdf(file);
+  expect(pdf.sizes).toHaveLength(1);
+  expect(Math.abs(pdf.sizes[0]![0] - (width + 32) * 0.75)).toBeLessThan(3);
+  expect(Math.abs(pdf.sizes[0]![1] - (height + 32) * 0.75)).toBeLessThan(3);
+  expect(pdf.text).toEqual(["Hello"]);
+  expect(pdf.title).toBe("Test");
+  await launched.close();
 });

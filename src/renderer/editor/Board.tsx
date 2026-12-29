@@ -10,6 +10,7 @@ import { rememberedPen, rememberPen } from "../pen/rememberPen";
 import { currentSettings, useSettings } from "../settings/useSettings";
 import { chooseTheme, currentTheme } from "../theme";
 import { ExportDialog } from "./ExportDialog";
+import type { ExportSource } from "./exporting";
 import { loadLibrary, saveLibrary } from "./library";
 import type { Session } from "./sessions";
 import "./editor.css";
@@ -19,8 +20,8 @@ interface Props {
   /** Called once Excalidraw shows `start`. What it returns runs when the board closes, while Excalidraw still has its shapes. */
   onReady(api: ExcalidrawImperativeAPI): () => void;
   onChange(elements: readonly ExcalidrawElement[], state: AppState, files: BinaryFiles): void;
-  /** The document's name, for exports. */
-  name(): string;
+  /** What the export window offers. */
+  exportSource(api: ExcalidrawImperativeAPI): ExportSource;
   /** The page whose history the menu shows. */
   page(): Session | undefined;
   /** False if the pages are drawn behind the canvas, so it has no background of its own. */
@@ -33,14 +34,14 @@ interface Props {
 }
 
 /** Excalidraw with everything FolioDraw adds to it, for whiteboards and notebooks. */
-export function Board({ start, onReady, onChange, name, page, hasBackground, menu, behind, children }: Props) {
+export function Board({ start, onReady, onChange, exportSource, page, hasBackground, menu, behind, children }: Props) {
   const [api, setApi] = useState<ExcalidrawImperativeAPI | null>(null);
   /** Excalidraw sets itself up with the start data first; before that, it would replace what's put on it. */
   const [ready, setReady] = useState(false);
   const { eraserSide } = useSettings();
   const host = useRef<HTMLDivElement>(null);
   const [historyOf, setHistoryOf] = useState<Session>();
-  const [showExport, setShowExport] = useState(false);
+  const [exporting, setExporting] = useState<ExportSource>();
   const [initialData] = useState(
     () => ({ ...start, appState: { ...start.appState, ...rememberedPen(), theme: currentTheme() }, libraryItems: loadLibrary() }) satisfies ExcalidrawInitialDataState,
   );
@@ -66,7 +67,7 @@ export function Board({ start, onReady, onChange, name, page, hasBackground, men
           if (appState.openDialog?.name === "imageExport") {
             // Excalidraw's shortcut for its own export, which leaves out the Arabic font.
             api?.updateScene({ appState: { openDialog: null } });
-            setShowExport(true);
+            if (api) setExporting(exportSource(api));
           }
           if (appState.isLoading) return;
           setReady(true);
@@ -84,7 +85,7 @@ export function Board({ start, onReady, onChange, name, page, hasBackground, men
         UIOptions={{ canvasActions: { loadScene: false, export: false, saveToActiveFile: false, saveAsImage: false, ...(!hasBackground && { clearCanvas: false, changeViewBackgroundColor: false }) } }}
       >
         <MainMenu>
-          <MainMenu.Item icon={<ExportIcon />} shortcut="Ctrl+Shift+E" onSelect={() => setShowExport(true)}>
+          <MainMenu.Item icon={<ExportIcon />} shortcut="Ctrl+Shift+E" onSelect={() => api && setExporting(exportSource(api))}>
             Export…
           </MainMenu.Item>
           {menu}
@@ -99,7 +100,7 @@ export function Board({ start, onReady, onChange, name, page, hasBackground, men
       </Excalidraw>
       {children}
       {api && <HoldEraser api={api} side={eraserSide} />}
-      {showExport && api && <ExportDialog api={api} name={name()} onClose={() => setShowExport(false)} />}
+      {exporting && <ExportDialog source={exporting} onClose={() => setExporting(undefined)} />}
       {historyOf && (
         <HistoryDialog
           pageId={historyOf.id}

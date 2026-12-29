@@ -34,3 +34,7 @@ button.danger:not(.excalidraw *) {
   background: var(--ui-danger);
   color: var(--ui-surface);
 }
+.dialog-actions [role="status"] {
+  flex: 1;
+  align-self: center;
+}

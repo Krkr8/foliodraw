@@ -8,6 +8,7 @@ import { onSaveAll, openPage, type Session } from "../editor/sessions";
 import { PaperIcon } from "../icons";
 import { Menu, type MenuEntry } from "../sidebar/Menu";
 import { keepInReach, placeOf, scrollTo, startAt, viewOf, type Look } from "./look";
+import { notebookSource } from "./exportNotebook";
 import { NotebookDialog } from "./NotebookDialog";
 import { PageBar } from "./PageBar";
 import { createPageStore, type PageStore } from "./pageStore";
@@ -264,7 +265,10 @@ export function Notebook({ path, opened, onNotice }: Props) {
           Paper and margin…
         </MainMenu.Item>
       }
-      name={() => now.current.path.split("/").at(-1)!.replace(/\.folio$/, "")}
+      exportSource={() => {
+        board.current!.store.sync();
+        return notebookSource(now.current);
+      }}
       page={() => board.current?.store.session(now.current.page)}
       onReady={onReady}
       onChange={(elements, state) => {

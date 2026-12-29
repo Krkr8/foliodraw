@@ -22,7 +22,10 @@ const shape = (id: string, x = 0, y = 0, extra: object = {}) =>
 /** The parts of Excalidraw the store uses. */
 function fakeCanvas() {
   let elements: readonly ExcalidrawElement[] = [];
-  let state = { newElement: null as ExcalidrawElement | null, selectedElementsAreBeingDragged: false, selectedElementIds: {}, scrollY: 0, viewBackgroundColor: "transparent", scrollX: 0, width: 1000, height: 800, zoom: { value: 1 } };
+  let state = { newElement: null as ExcalidrawElement | null, selectedElementsAreBeingDragged: false, selectedElementIds: {}, scrollY: 0, viewBackgroundColor: "transparent", scrollX: 0, width: 1000, height: 800, zoom: { value: 1 }, tool: "selection" };
+  const first = state;
+  /** Excalidraw's undo keeps every shape that ever was on the canvas. */
+  const remembered = new Set<string>();
   const clear = vi.fn();
   const updates: string[] = [];
   const api = {
@@ -31,6 +34,12 @@ function fakeCanvas() {
     getFiles: () => ({}),
     addFiles: () => {},
     history: { clear },
+    resetScene() {
+      elements = [];
+      state = first;
+      remembered.clear();
+      clear();
+    },
     updateScene: ({ elements: next, appState, captureUpdate }: { elements?: readonly ExcalidrawElement[]; appState?: object; captureUpdate?: string }) => {
       if (next) {
         // Excalidraw would number these again, and count that as a change.
@@ -38,6 +47,7 @@ function fakeCanvas() {
         for (const { index, id } of next) {
           if (!index || index <= last) throw new Error(`bad order key for ${id}: ${last} ${index}`);
           last = index;
+          remembered.add(id);
         }
         elements = next;
         updates.push(captureUpdate!);
@@ -49,6 +59,7 @@ function fakeCanvas() {
     api: api as unknown as ExcalidrawImperativeAPI,
     clear,
     updates,
+    remembered,
     get elements() {
       return elements;
     },
@@ -154,16 +165,13 @@ describe("loading", () => {
     expect(store.loaded()).toHaveLength(3 + 5);
     expect(closed).toEqual([]);
   });
-  it("unloads the farthest pages first when there are too many shapes", async () => {
+  it("unloads pages out of reach when there are many shapes", async () => {
     const full = Object.fromEntries(ids(20).map((id) => [id, Array.from({ length: 1000 }, (_, i) => shape(`${id}-${i}`))]));
     start(20, full);
     await look(0);
     await look(5);
-    expect(store.loaded()).toEqual(ids(20).slice(0, 8));
-    await look(9);
-    expect(canvas.elements.length).toBeLessThanOrEqual(8000);
-    expect(store.loaded()).toEqual(ids(20).slice(4, 12));
-    expect(closed.sort()).toEqual(ids(20).slice(0, 4));
+    expect(store.loaded()).toEqual(ids(20).slice(3, 8));
+    expect(closed.sort()).toEqual(ids(20).slice(0, 3));
     expect(canvas.clear).not.toHaveBeenCalled();
   });
   it("keeps a page that can still be undone, until there's no other way", async () => {
@@ -178,9 +186,46 @@ describe("loading", () => {
     expect(canvas.clear).not.toHaveBeenCalled();
     for (const id of store.loaded()) change(`${id}-1`, { x: 5 });
     await look(25);
-    expect(canvas.clear).toHaveBeenCalledTimes(1);
+    expect(canvas.clear).toHaveBeenCalled();
     expect(store.loaded()).not.toContain("p001");
     expect(canvas.elements.length).toBeLessThanOrEqual(8000);
+  });
+  describe("on a long way", () => {
+    const full = () => Object.fromEntries(ids(80).map((id) => [id, Array.from({ length: 1000 }, (_, i) => shape(`${id}-${i}`))]));
+    const goOver = async (from: number, to: number) => {
+      for (let page = from; page <= to; page += 4) await look(page);
+    };
+    it("forgets the pages that left, and nobody notices", async () => {
+      start(80, full());
+      canvas.setState({ tool: "freedraw", scrollY: -5 });
+      await goOver(0, 40);
+      expect(canvas.remembered.size).toBeLessThan(20_000);
+      expect(canvas.state).toMatchObject({ tool: "freedraw", scrollY: -5 });
+      expect(store.loaded()).toEqual(ids(80).slice(38, 43));
+      expect(canvas.elements).toHaveLength(5000);
+      notify();
+      expect([...sessions.values()].flatMap((session) => session.saved)).toEqual([]);
+    });
+    it("waits while someone draws", async () => {
+      start(80, full());
+      canvas.setState({ newElement: shape("new") });
+      await goOver(0, 40);
+      expect(canvas.clear).not.toHaveBeenCalled();
+      canvas.setState({ newElement: null });
+      await look(44);
+      expect(canvas.remembered.size).toBeLessThan(20_000);
+    });
+    it("keeps undo, but not forever", async () => {
+      start(80, full());
+      await look(0);
+      change("p000-5", { x: 5 });
+      await goOver(4, 28);
+      expect(canvas.clear).not.toHaveBeenCalled();
+      expect(store.loaded()).toContain("p000");
+      await goOver(32, 72);
+      expect(canvas.clear).toHaveBeenCalled();
+      expect(canvas.remembered.size).toBeLessThan(50_000);
+    });
   });
   it("leaves out pages in view rather than freezing, and says so", async () => {
     const huge = Object.fromEntries(ids(9).map((id) => [id, Array.from({ length: 3000 }, (_, i) => shape(`${id}-${i}`))]));

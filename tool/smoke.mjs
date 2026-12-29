@@ -38,6 +38,12 @@ try {
   await page.keyboard.press("Enter");
   await page.getByRole("button", { name: "Add page" }).click();
   await page.waitForFunction(() => document.querySelector("[data-page='2 / 2']"), null, { timeout: 30_000 });
+  // Printing needs a hidden window, joining a library that is loaded only then.
+  const pdf = await page.evaluate(async () => {
+    const part = await window.folio.pdf.print([{ svg: "<svg></svg>", size: { width: 794, height: 1123 } }]);
+    return new TextDecoder("latin1").decode((await window.folio.pdf.finish([part, part], "Test")).slice(0, 5));
+  });
+  if (pdf !== "%PDF-") throw new Error("It can't make PDFs");
   console.log(`OK: FolioDraw ${await app.evaluate(({ app }) => app.getVersion())} started`);
 } catch (error) {
   console.error(`FAILED: ${error.message}`);
