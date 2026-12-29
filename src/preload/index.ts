@@ -21,6 +21,13 @@ const listen =
 const bridge: FolioBridge = {
   isTest: process.env.FOLIODRAW_TEST === "1",
   version: ask("version"),
+  onBeforeClose: (save) =>
+    listen<void>("window:before-close")(() => {
+      save().then(
+        () => ipcRenderer.send("window:saved", true),
+        () => ipcRenderer.send("window:saved", false),
+      );
+    }),
   settings: {
     get: ask("settings:get"),
     set: ask("settings:set"),

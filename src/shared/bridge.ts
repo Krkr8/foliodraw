@@ -10,6 +10,8 @@ export interface FolioBridge {
   /** True only in the end-to-end tests. */
   isTest: boolean;
   version(): Promise<string>;
+  /** Runs before the window closes. If it fails or takes long, the user is asked what to do. */
+  onBeforeClose(save: () => Promise<void>): Unsubscribe;
   settings: {
     get(): Promise<Settings>;
     set(changes: Partial<Settings>): Promise<Settings>;

@@ -2,6 +2,7 @@ import { app, BrowserWindow, Menu, shell } from "electron";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { APP_ORIGIN, registerAppScheme, serveApp } from "./appProtocol";
+import { guardClose } from "./closeGuard";
 import { registerIpc } from "./ipc";
 import { SettingsStore } from "./settings";
 import { Updater } from "./update/updater";
@@ -37,6 +38,7 @@ function createWindow() {
   if (maximized) window.maximize();
   window.once("ready-to-show", () => window?.show());
   window.on("close", () => window && saveWindowState(stateFile, window));
+  guardClose(window);
   window.on("closed", () => (window = null));
 
   const { webContents } = window;

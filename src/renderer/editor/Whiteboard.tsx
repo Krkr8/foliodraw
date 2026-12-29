@@ -1,19 +1,153 @@
-import { Excalidraw } from "@excalidraw/excalidraw";
-import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
+import { CaptureUpdateAction, Excalidraw, hashElementsVersion, MainMenu, reconcileElements, restoreElements } from "@excalidraw/excalidraw";
+import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
+import type { ExcalidrawImperativeAPI, ExcalidrawInitialDataState } from "@excalidraw/excalidraw/types";
+import { useEffect, useRef, useState } from "react";
+import { keepDeleted } from "../../shared/keepDeleted";
+import type { PageFile } from "../../shared/types";
 import { chooseTheme, currentTheme } from "../theme";
+import { ImageStore } from "./images";
+import { setOpenBoard } from "./openBoard";
+import { createSaver, type SaveState } from "./saver";
+import "./editor.css";
 
-export function Whiteboard() {
-  const ready = (api: ExcalidrawImperativeAPI) => {
+type Remote = Parameters<typeof reconcileElements>[1];
+
+/** Changes when any shape or the background changes. */
+const fingerprint = (elements: readonly ExcalidrawElement[], background: string) => `${hashElementsVersion(elements)} ${elements.length} ${background}`;
+
+/** One open document. Give it a new key for another document; `path` may change when it's renamed. */
+export function Whiteboard({ path }: { path: string }) {
+  const { vault } = window.folio;
+  const [page, setPage] = useState<PageFile | "missing" | null>(null);
+
+  useEffect(() => {
+    vault.open(path).then(
+      ({ pages }) => setPage(pages[0] ?? "missing"),
+      () => setPage("missing"),
+    );
+  }, []);
+
+  if (page === null) return null;
+  if (page === "missing")
+    return (
+      <div className="screen" data-screen="broken">
+        <div>
+          <h1>This whiteboard can't be opened</h1>
+          <p>Its file is missing or damaged. Nothing was changed.</p>
+        </div>
+      </div>
+    );
+  return <Board path={path} loaded={page} />;
+}
+
+function Board({ path, loaded }: { path: string; loaded: PageFile }) {
+  const { vault } = window.folio;
+  const [state, setState] = useState<SaveState>("saved");
+  const [api, setApi] = useState<ExcalidrawImperativeAPI | null>(null);
+  const current = useRef({ path, api });
+  current.current = { path, api };
+
+  // Everything that lives as long as this document is open.
+  const [board] = useState(() => {
+    const images = new ImageStore();
+    const elements = restoreElements(loaded.elements, null);
+    let last = loaded; // what's on disk, or on its way there
+    let seen = fingerprint(elements, loaded.appState.viewBackgroundColor);
+
+    const saver = createSaver({
+      onState: setState,
+      async write(page) {
+        const { path, api } = current.current;
+        // Images first, so a page never refers to one that isn't there.
+        await images.save(path, page.elements, api?.getFiles() ?? {});
+        await vault.writePage(path, page);
+      },
+    });
+
+    return {
+      saver,
+      images,
+      initialData: { elements, appState: { ...loaded.appState, theme: currentTheme() }, scrollToContent: true } satisfies ExcalidrawInitialDataState,
+      changed(elements: readonly ExcalidrawElement[], background: string) {
+        const now = fingerprint(elements, background);
+        if (now === seen) return;
+        seen = now;
+        last = { ...last, elements: keepDeleted(last.elements, elements), appState: { viewBackgroundColor: background } };
+        saver.changed(last);
+      },
+      /** Something else changed the file: combine it with what's on the canvas. */
+      async changedOutside() {
+        const { path, api } = current.current;
+        if (!api) return;
+        const remote = (await vault.open(path)).pages.find((page) => page.folio.id === loaded.folio.id);
+        if (!remote) return;
+        const files = await images.load(path, remote.elements, api.getFiles());
+        // Read the canvas only now: it may have changed while the file was loading.
+        const local = api.getSceneElementsIncludingDeleted();
+        const merged = reconcileElements(local, restoreElements(remote.elements, null) as unknown as Remote, api.getAppState());
+        api.addFiles(files);
+        api.updateScene({ elements: merged, captureUpdate: CaptureUpdateAction.NEVER });
+      },
+    };
+  });
+
+  useEffect(() => {
+    const save = () => void board.saver.flush().catch(() => {});
+    const forget = setOpenBoard(() => board.saver.flush());
+    addEventListener("blur", save);
+    return () => {
+      removeEventListener("blur", save);
+      forget();
+      save();
+    };
+  }, []);
+
+  useEffect(
+    () =>
+      vault.onChange((paths) => {
+        if (!paths.includes(`${current.current.path}/pages/${loaded.folio.id}.json`)) return;
+        // A half-written file fails to load; the next change report brings the rest.
+        board.changedOutside().catch(() => {});
+      }),
+    [],
+  );
+
+  useEffect(() => {
+    if (!api) return;
+    void board.images.load(path, loaded.elements).then((files) => api.addFiles(files));
     if (window.folio.isTest) (window as unknown as { __excalidraw: ExcalidrawImperativeAPI }).__excalidraw = api;
-  };
+  }, [api]);
+
   return (
-    <Excalidraw
-      excalidrawAPI={ready}
-      initialData={{ appState: { theme: currentTheme() } }}
-      onChange={(_elements, appState) => chooseTheme(appState.theme)}
-      // Shortcuts work right away, without clicking the canvas first.
-      handleKeyboardGlobally
-      autoFocus
-    />
+    <>
+      <Excalidraw
+        excalidrawAPI={setApi}
+        initialData={board.initialData}
+        onChange={(elements, appState) => {
+          chooseTheme(appState.theme);
+          if (!appState.isLoading) board.changed(elements, appState.viewBackgroundColor);
+        }}
+        // Shortcuts work right away, without clicking the canvas first.
+        handleKeyboardGlobally
+        autoFocus
+        // The vault takes care of opening and saving.
+        UIOptions={{ canvasActions: { loadScene: false, export: false, saveToActiveFile: false } }}
+      >
+        <MainMenu>
+          <MainMenu.DefaultItems.SaveAsImage />
+          <MainMenu.DefaultItems.SearchMenu />
+          <MainMenu.DefaultItems.Help />
+          <MainMenu.DefaultItems.ClearCanvas />
+          <MainMenu.Separator />
+          <MainMenu.DefaultItems.ToggleTheme />
+          <MainMenu.DefaultItems.ChangeCanvasBackground />
+        </MainMenu>
+      </Excalidraw>
+      {state === "failed" && (
+        <p className="save-problem" role="alert">
+          Couldn't save your last changes. Trying again…
+        </p>
+      )}
+    </>
   );
 }

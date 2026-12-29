@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { FolderNode, TreeNode } from "../../shared/types";
 import { Dialog } from "../Dialog";
+import { saveOpenBoard } from "../editor/openBoard";
 import { FilesIcon, NewFolderIcon, NewWhiteboardIcon, SearchIcon } from "../icons";
 import { useStored } from "../stored";
 import { Menu, type MenuEntry } from "./Menu";
@@ -82,6 +83,7 @@ export function Sidebar({ vaultName, nodes, openPath, onOpen, onChanged, onReloc
   const saveName = async (name: string) => {
     if (!editing) return;
     if (editing.type === "rename") {
+      await saveOpenBoard();
       const to = await vault.rename(editing.path, name);
       setOpen(open.map((path) => (path === editing.path || path.startsWith(`${editing.path}/`) ? to + path.slice(editing.path.length) : path)));
       onRelocate(editing.path, to);
@@ -99,6 +101,7 @@ export function Sidebar({ vaultName, nodes, openPath, onOpen, onChanged, onReloc
 
   const move = (path: string, folder: string) =>
     attempt(async () => {
+      await saveOpenBoard();
       const to = await vault.move(path, folder);
       onRelocate(path, to);
       if (folder) expand(folder);
@@ -199,6 +202,7 @@ export function Sidebar({ vaultName, nodes, openPath, onOpen, onChanged, onReloc
                 const { path } = deleting;
                 setDeleting(null);
                 void attempt(async () => {
+                  await saveOpenBoard();
                   if (openPath === path || openPath?.startsWith(`${path}/`)) onOpen(null);
                   await vault.trash(path);
                 });
