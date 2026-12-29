@@ -11,12 +11,38 @@ export interface Stamped<T> {
   d: string;
 }
 
+export type DocumentKind = "whiteboard" | "notebook";
+/** Where a notebook's margin is, and with it which way its pages turn. */
+export type Side = "left" | "right";
+export type PaperStyle = "blank" | "grid" | "lines" | "dots";
+/** 96 units are one inch. */
+export interface PageSize {
+  width: number;
+  height: number;
+}
+
 /** `<name>.folio/document.json` */
 export interface DocumentFile {
   format: 1;
   id: string;
-  kind: "whiteboard";
+  kind: DocumentKind;
   createdAt: number;
+  /** Only in notebooks. `size` is for new pages. */
+  notebook?: { side: Stamped<Side>; paper: Stamped<PaperStyle>; size: Stamped<PageSize> };
+}
+
+/** Everything about a page except what's drawn on it. */
+export interface PageHead {
+  format: 1;
+  id: string;
+  docId: string;
+  /** Sorts pages; equal positions are ordered by page id. */
+  position: Stamped<string>;
+  deleted: Stamped<boolean>;
+  /** Only in notebooks, like `paper`. */
+  size?: Stamped<PageSize>;
+  /** null: the same as the notebook's. */
+  paper?: Stamped<PaperStyle | null>;
 }
 
 /** `<name>.folio/pages/<id>.json`: an Excalidraw file with a `folio` block. */
@@ -24,15 +50,8 @@ export interface PageFile {
   type: "excalidraw";
   version: 2;
   source: "foliodraw";
-  folio: {
-    format: 1;
-    id: string;
-    docId: string;
-    /** Sorts pages; equal positions are ordered by page id. */
-    position: Stamped<string>;
-    deleted: Stamped<boolean>;
-  };
-  /** Includes shapes marked as deleted; sync needs them. */
+  folio: PageHead;
+  /** Includes shapes marked as deleted; sync needs them. In notebooks, 0, 0 is the page's top left corner. */
   elements: readonly ExcalidrawElement[];
   appState: { viewBackgroundColor: string };
   /** Always empty: images are in the `assets` folder. */
@@ -50,6 +69,7 @@ export interface DocumentNode {
   name: string;
   path: string;
   id: string;
+  kind: DocumentKind;
   /** When a page was last saved. */
   modified: number;
 }
@@ -58,17 +78,23 @@ export type TreeNode = FolderNode | DocumentNode;
 export interface OpenDocument {
   path: string;
   document: DocumentFile;
-  pages: PageFile[];
-  /** What each page's file held when it was read, by page id. Goes back to `writePage`. */
-  revs: Record<string, string>;
-  /** A page was damaged, and an earlier version took its place. */
-  recovered: boolean;
+  /** In order, without the deleted ones. */
+  pages: PageHead[];
   /** Files that aren't this document's pages, such as a sync program's second copies. */
   skipped: string[];
 }
 
 export interface LoadedPage {
   page: PageFile;
+  /** Stands for what the file held. Goes back to `writePage`. */
+  rev: string;
+  /** The page was damaged, and an earlier version took its place. */
+  recovered: boolean;
+}
+
+/** A page whose details changed. */
+export interface PageChange {
+  head: PageHead;
   rev: string;
 }
 

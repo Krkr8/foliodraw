@@ -1,5 +1,19 @@
 import type { Settings } from "./settings";
-import type { Asset, LoadedPage, OpenDocument, PageFile, SaveResult, TreeNode, Version } from "./types";
+import type {
+  Asset,
+  DocumentFile,
+  DocumentKind,
+  LoadedPage,
+  OpenDocument,
+  PageChange,
+  PageFile,
+  PageSize,
+  PaperStyle,
+  SaveResult,
+  Side,
+  TreeNode,
+  Version,
+} from "./types";
 import type { UpdateStatus } from "./update";
 
 /** Stops listening. */
@@ -39,13 +53,21 @@ export interface FolioBridge {
     use(folder: string): Promise<void>;
     tree(): Promise<TreeNode[]>;
     createFolder(parent: string, name: string): Promise<string>;
-    createDocument(parent: string, name: string): Promise<string>;
+    createDocument(parent: string, name: string, kind?: DocumentKind): Promise<string>;
     open(path: string): Promise<OpenDocument>;
     /** Where the document with this id is now, or null. */
     pathOf(docId: string): Promise<string | null>;
     readPage(docPath: string, pageId: string): Promise<LoadedPage>;
+    /** Null if the page's file still holds what `rev` stands for. */
+    readPageIfChanged(docPath: string, pageId: string, rev: string): Promise<LoadedPage | null>;
     /** Saves a page, unless its file no longer holds what `rev` stands for. */
     writePage(docPath: string, page: PageFile, rev: string): Promise<SaveResult>;
+    /** Adds a page to a notebook, after another one or as the first. The new page comes first in the result; others may have moved. */
+    addPage(docPath: string, after: string | null, details?: { size?: PageSize; paper?: PaperStyle | null }): Promise<[PageChange, ...PageChange[]]>;
+    /** Puts a page after another one, or first. Returns every page that got a new position. */
+    movePage(docPath: string, pageId: string, after: string | null): Promise<PageChange[]>;
+    changePage(docPath: string, pageId: string, changes: { deleted?: boolean; paper?: PaperStyle | null }): Promise<PageChange>;
+    changeNotebook(docPath: string, changes: { side?: Side; paper?: PaperStyle; size?: PageSize }): Promise<DocumentFile>;
     /** Earlier versions of a page, the newest first. */
     versions(pageId: string): Promise<Version[]>;
     readVersion(pageId: string, id: string): Promise<PageFile>;

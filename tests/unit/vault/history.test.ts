@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { History } from "../../../src/main/vault/history";
 import { Vault } from "../../../src/main/vault/vault";
 import type { PageFile } from "../../../src/shared/types";
+import { openFirst } from "./openFirst";
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
@@ -85,10 +86,11 @@ describe("a vault's history", () => {
   const setup = async () => {
     const vault = new Vault(root, "device-1", now);
     const path = await vault.createDocument("", "Ideas");
-    const [first] = (await vault.open(path)).pages;
-    const file = join(root, path, "pages", `${first!.folio.id}.json`);
-    const change = (background: string) => vault.writePage(path, { ...first!, appState: { viewBackgroundColor: background } });
-    return { vault, path, first: first!, file, change };
+    const { page: first } = await openFirst(vault, path);
+    await vault.idle();
+    const file = join(root, path, "pages", `${first.folio.id}.json`);
+    const change = (background: string) => vault.writePage(path, { ...first, appState: { viewBackgroundColor: background } });
+    return { vault, path, first, file, change };
   };
 
   it("records a page when it's opened, and now and then while it changes", async () => {
@@ -99,7 +101,7 @@ describe("a vault's history", () => {
     await change("#222222");
     expect(await vault.versions(first.folio.id)).toHaveLength(2);
     await change("#333333");
-    await vault.open(path);
+    await openFirst(vault, path);
     const [newest] = await vault.versions(first.folio.id);
     expect((await vault.readVersion(first.folio.id, newest!.id)).appState.viewBackgroundColor).toBe("#333333");
   });
@@ -111,15 +113,16 @@ describe("a vault's history", () => {
     await change("#222222");
     const text = await readFile(file, "utf8");
     await writeFile(file, text.slice(0, text.length / 2));
-    const opened = await vault.open(path);
+    const opened = await openFirst(vault, path);
     expect(opened.recovered).toBe(true);
-    expect(opened.pages[0]!.appState.viewBackgroundColor).toBe("#222222");
+    expect(opened.page.appState.viewBackgroundColor).toBe("#222222");
     const damaged = (await readdir(join(root, path, "pages"))).filter((name) => name.includes(".damaged-"));
     expect(damaged).toHaveLength(1);
     expect(await readFile(join(root, path, "pages", damaged[0]!), "utf8")).toBe(text.slice(0, text.length / 2));
-    const again = await vault.open(path);
+    const again = await openFirst(vault, path);
     expect(again.recovered).toBe(false);
-    expect(again.pages[0]!.folio.id).toBe(first.folio.id);
+    expect(again.page.folio.id).toBe(first.folio.id);
+    await vault.idle();
   });
 
   it("leaves a damaged page alone when there is no earlier version", async () => {
@@ -135,6 +138,7 @@ describe("a vault's history", () => {
     const text = await readFile(file, "utf8");
     await writeFile(file, text.slice(0, 20));
     setTimeout(() => void writeFile(file, text), 100);
-    expect((await vault.open(path)).recovered).toBe(false);
+    expect((await openFirst(vault, path)).recovered).toBe(false);
+    await vault.idle();
   });
 });

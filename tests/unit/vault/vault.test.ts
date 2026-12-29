@@ -6,6 +6,7 @@ import { writeAtomic } from "../../../src/main/vault/atomicWrite";
 import { BadName } from "../../../src/main/vault/names";
 import { Vault } from "../../../src/main/vault/vault";
 import type { PageFile } from "../../../src/shared/types";
+import { openFirst } from "./openFirst";
 
 let root: string;
 let vault: Vault;
@@ -13,10 +14,13 @@ beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "foliodraw-vault-"));
   vault = new Vault(root, "device-1");
 });
-afterEach(() => rm(root, { recursive: true, force: true }));
+afterEach(async () => {
+  await vault.idle();
+  await rm(root, { recursive: true, force: true });
+});
 
 const shape = (id: string, extra: object = {}) => ({ id, type: "rectangle", isDeleted: false, ...extra }) as unknown as PageFile["elements"][number];
-const firstPage = async (path: string) => (await vault.open(path)).pages[0]!;
+const firstPage = async (path: string) => (await openFirst(vault, path)).page;
 const names = async () => {
   const flat = (nodes: Awaited<ReturnType<Vault["tree"]>>): string[] =>
     nodes.flatMap((node) => [`${node.type} ${node.path}`, ...(node.type === "folder" ? flat(node.children) : [])]);
@@ -27,11 +31,11 @@ describe("documents", () => {
   it("creates a whiteboard with one empty page", async () => {
     const path = await vault.createDocument("", "Ideas");
     expect(path).toBe("Ideas.folio");
-    const { document, pages } = await vault.open(path);
+    const { document, pages, page } = await openFirst(vault, path);
     expect(document).toMatchObject({ format: 1, kind: "whiteboard" });
     expect(pages).toHaveLength(1);
-    expect(pages[0]).toMatchObject({ type: "excalidraw", version: 2, source: "foliodraw", elements: [], files: {} });
-    expect(pages[0]!.folio).toMatchObject({ docId: document.id, position: { d: "device-1" }, deleted: { v: false } });
+    expect(page).toMatchObject({ type: "excalidraw", version: 2, source: "foliodraw", elements: [], files: {} });
+    expect(pages[0]).toMatchObject({ docId: document.id, position: { d: "device-1" }, deleted: { v: false } });
   });
   it("keeps deleted shapes", async () => {
     const path = await vault.createDocument("", "Ideas");

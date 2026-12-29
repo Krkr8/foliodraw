@@ -261,7 +261,7 @@ test("replacing everything at once keeps the drawing in the history", async () =
   await page.waitForTimeout(1500);
   const versions = await page.evaluate(async () => {
     const { vault } = window.folio;
-    const id = (await vault.open("Test.folio")).pages[0]!.folio.id;
+    const id = (await vault.open("Test.folio")).pages[0]!.id;
     return Promise.all((await vault.versions(id)).map(async (v) => (await vault.readVersion(id, v.id)).elements.filter((e) => !e.isDeleted).map((e) => e.type)));
   });
   expect(versions).toContainEqual(["rectangle", "rectangle"]);

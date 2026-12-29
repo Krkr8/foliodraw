@@ -5,6 +5,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { expect, it, onTestFinished } from "vitest";
 import { Vault } from "../../../src/main/vault/vault";
 import { watchVault } from "../../../src/main/vault/watcher";
+import { openFirst } from "./openFirst";
 
 async function setup() {
   const root = await mkdtemp(join(tmpdir(), "foliodraw-watch-"));
@@ -19,7 +20,8 @@ async function setup() {
   });
   await wait(300);
   seen.length = 0;
-  const page = (await vault.open(path)).pages[0]!;
+  const { page } = await openFirst(vault, path);
+  await vault.idle();
   return { root, vault, path, page, seen, pagePath: `${path}/pages/${page.folio.id}.json` };
 }
 

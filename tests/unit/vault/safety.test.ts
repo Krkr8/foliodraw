@@ -7,6 +7,7 @@ import { SettingsStore } from "../../../src/main/settings";
 import { Vault } from "../../../src/main/vault/vault";
 import { watchVault } from "../../../src/main/vault/watcher";
 import type { PageFile } from "../../../src/shared/types";
+import { openFirst } from "./openFirst";
 
 let root: string;
 let vault: Vault;
@@ -23,10 +24,11 @@ beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "foliodraw-safety-"));
   vault = reopened();
   path = await vault.createDocument("", "Ideas");
-  page = (await vault.open(path)).pages[0]!;
+  ({ page } = await openFirst(vault, path));
   file = join(pagesFolder(), `${page.folio.id}.json`);
 });
 afterEach(async () => {
+  await vault.idle();
   await rm(root, { recursive: true, force: true });
 });
 
@@ -34,8 +36,8 @@ const onLinux = process.platform === "linux" && process.getuid?.() !== 0 ? it : 
 
 describe("changes by other programs", () => {
   it("doesn't overwrite one, but hands it over and keeps it in the history", async () => {
-    const { revs } = await vault.open(path);
-    const mine = await vault.writePage(path, withShapes("mine"), revs[page.folio.id]);
+    const { rev } = await openFirst(vault, path);
+    const mine = await vault.writePage(path, withShapes("mine"), rev);
     if ("conflict" in mine) throw new Error("no conflict expected");
     await writeFile(file, JSON.stringify(withShapes("mine", "theirs")));
     const second = await vault.writePage(path, withShapes("mine", "newer"), mine.rev);
@@ -48,7 +50,7 @@ describe("changes by other programs", () => {
   });
 
   it("notices one that arrives while it's saving", async () => {
-    const { revs } = await vault.open(path);
+    const { rev } = await openFirst(vault, path);
     const inner = vault as unknown as { changedSince(...args: unknown[]): Promise<unknown> };
     const check = inner.changedSince.bind(vault);
     vi.spyOn(inner, "changedSince").mockImplementationOnce(async (...args) => {
@@ -56,15 +58,15 @@ describe("changes by other programs", () => {
       await writeFile(file, JSON.stringify(withShapes("theirs"))); // after the check, before the new file is in place
       return result;
     });
-    expect(await vault.writePage(path, withShapes("mine"), revs[page.folio.id])).toMatchObject({ conflict: withShapes("theirs") });
+    expect(await vault.writePage(path, withShapes("mine"), rev)).toMatchObject({ conflict: withShapes("theirs") });
     expect(JSON.parse(await readFile(file, "utf8"))).toEqual(withShapes("theirs"));
     expect((await readdir(pagesFolder())).filter((name) => name.endsWith(".tmp"))).toEqual([]);
   });
 
   it("puts a half-written file aside instead of losing it", async () => {
-    const { revs } = await vault.open(path);
+    const { rev } = await openFirst(vault, path);
     await writeFile(file, '{"type":');
-    expect(await vault.writePage(path, withShapes("mine"), revs[page.folio.id])).not.toHaveProperty("conflict");
+    expect(await vault.writePage(path, withShapes("mine"), rev)).not.toHaveProperty("conflict");
     expect(JSON.parse(await readFile(file, "utf8")).elements).toHaveLength(1);
     const aside = (await readdir(pagesFolder())).find((name) => name.includes(".damaged-"))!;
     expect(await readFile(join(pagesFolder(), aside), "utf8")).toBe('{"type":');
@@ -74,7 +76,7 @@ describe("changes by other programs", () => {
     const copy = `${page.folio.id}-LAPTOP-7F3K.json`;
     await cp(file, join(pagesFolder(), copy));
     const opened = await vault.open(path);
-    expect(opened.pages.map((p) => p.folio.id)).toEqual([page.folio.id]);
+    expect(opened.pages.map((p) => p.id)).toEqual([page.folio.id]);
     expect(opened.skipped).toEqual([copy]);
     expect(await readdir(pagesFolder())).toContain(copy);
   });
@@ -100,20 +102,20 @@ describe("the right document", () => {
     await cp(join(root, path), join(root, "Copy.folio"), { recursive: true });
     vault = reopened();
     await vault.tree();
-    const copy = await vault.open("Copy.folio");
+    const copy = await openFirst(vault, "Copy.folio");
     expect(copy.document.id).not.toBe(page.folio.docId);
     expect(copy.pages).toHaveLength(1);
-    expect(copy.pages[0]!.folio.id).not.toBe(page.folio.id);
-    expect(copy.pages[0]!.folio.docId).toBe(copy.document.id);
-    expect(copy.pages[0]!.elements.map((e) => e.id)).toEqual(["original"]);
+    expect(copy.page.folio.id).not.toBe(page.folio.id);
+    expect(copy.page.folio.docId).toBe(copy.document.id);
+    expect(copy.page.elements.map((e) => e.id)).toEqual(["original"]);
     // Nothing changes for the original, nor for the copy the next time.
-    expect((await vault.open(path)).pages[0]!.folio).toEqual(page.folio);
+    expect((await vault.open(path)).pages[0]).toEqual(page.folio);
     expect((await reopened().open("Copy.folio")).document.id).toBe(copy.document.id);
 
-    await vault.writePage("Copy.folio", { ...copy.pages[0]!, elements: [shape("copy")] });
-    await writeFile(join(root, "Copy.folio/pages", `${copy.pages[0]!.folio.id}.json`), "");
-    const recovered = await vault.open("Copy.folio");
-    expect(recovered.pages[0]!.folio.docId).toBe(copy.document.id);
+    await vault.writePage("Copy.folio", { ...copy.page, elements: [shape("copy")] });
+    await writeFile(join(root, "Copy.folio/pages", `${copy.page.folio.id}.json`), "");
+    const recovered = await openFirst(vault, "Copy.folio");
+    expect(recovered.page.folio.docId).toBe(copy.document.id);
   });
 });
 
@@ -125,16 +127,17 @@ describe("damage", () => {
   ])("brings a page with %s back from its history", async (_name, broken) => {
     await vault.writePage(path, withShapes("good"));
     vault = reopened();
-    await vault.open(path); // records it
+    await openFirst(vault, path); // records it
+    await vault.idle();
     await writeFile(file, JSON.stringify({ ...page, ...broken }));
-    const opened = await vault.open(path);
+    const opened = await openFirst(vault, path);
     expect(opened.recovered).toBe(true);
-    expect(opened.pages[0]!.elements.map((e) => e.id)).toEqual(["good"]);
+    expect(opened.page.elements.map((e) => e.id)).toEqual(["good"]);
   });
 
   it("fills in a missing background", async () => {
     await writeFile(file, JSON.stringify({ ...withShapes("a"), appState: undefined }));
-    expect((await vault.open(path)).pages[0]!.appState).toEqual({ viewBackgroundColor: "#ffffff" });
+    expect((await openFirst(vault, path)).page.appState).toEqual({ viewBackgroundColor: "#ffffff" });
   });
 
   onLinux("doesn't take a file it can't read right now for a damaged one", async () => {
@@ -146,10 +149,10 @@ describe("damage", () => {
 
   it("keeps the damaged page in place if its replacement can't be written", async () => {
     await writeFile(file, "{");
-    vi.spyOn(vault, "writePage").mockRejectedValueOnce(new Error("disk full"));
-    await expect(vault.open(path)).rejects.toThrow("disk full");
+    vi.spyOn(vault as unknown as { write(): Promise<void> }, "write").mockRejectedValueOnce(new Error("disk full"));
+    await expect(openFirst(vault, path)).rejects.toThrow("disk full");
     expect(await readdir(pagesFolder())).toContain(`${page.folio.id}.json`);
-    expect((await vault.open(path)).recovered).toBe(true);
+    expect((await openFirst(vault, path)).recovered).toBe(true);
   });
 });
 
