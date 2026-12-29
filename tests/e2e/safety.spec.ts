@@ -326,16 +326,17 @@ test("the app doesn't contact anyone by itself", async () => {
     });
   });
   await new Promise<void>((done) => proxy.listen(0, "127.0.0.1", done));
-  const args = [`--proxy-server=127.0.0.1:${(proxy.address() as AddressInfo).port}`];
+  const proxyServer = `--proxy-server=127.0.0.1:${(proxy.address() as AddressInfo).port}`;
   const [userData, vault] = [await tempDir(), await tempDir()];
   const recent = [await new Vault(vault, "test-device").createDocument("", "Test")];
   await writeFile(join(userData, "settings.json"), JSON.stringify({ vault, recent }));
-  for (const start of ["first", "second"]) {
-    const { app, page, close } = await launchApp({ userData, args });
+  // Windows checks the spelling of its own languages itself, so an English one would hide a download for English.
+  for (const language of ["de", "fr"]) {
+    const { app, page, close } = await launchApp({ userData, args: [proxyServer, `--lang=${language}`] });
     await page.evaluate(() => window.folio.pdf.print([{ svg: "<svg></svg>", size: { width: 100, height: 100 } }]));
     await page.waitForTimeout(1500);
-    expect(contacted, `at the ${start} start`).toEqual([]);
-    if (start === "second") {
+    expect(contacted, `started in ${language}`).toEqual([]);
+    if (language === "fr") {
       // The proxy does see what the app reaches for.
       await app.evaluate(({ net }) => net.fetch("https://example.test/").catch(() => {}));
       expect(contacted).toEqual(["CONNECT example.test:443 HTTP/1.1"]);
