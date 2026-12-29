@@ -67,7 +67,7 @@ const alive = (pid) => {
 
 /** The version and process id of a FolioDraw running from this file (Windows). */
 function runningFrom(executable) {
-  const script = `Get-Process FolioDraw -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq '${executable}' } | Sort-Object StartTime | Select-Object -First 1 | ForEach-Object { "$($_.MainModule.FileVersionInfo.ProductVersion) $($_.Id)" }`;
+  const script = `Get-Process FolioDraw -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq '${executable}' } | Sort-Object StartTime | Select-Object -First 1 | ForEach-Object { "$($_.MainModule.FileVersionInfo.FileVersion) $($_.Id)" }`;
   const { stdout } = spawnSync("powershell", ["-NoProfile", "-Command", script], { encoding: "utf8" });
   return stdout.trim() ? stdout.trim().split(" ") : [];
 }

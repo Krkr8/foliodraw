@@ -36,8 +36,11 @@ test("keeps a drawing when the app is killed", async () => {
   const first = await launchApp({ userData });
   await drawRectangle(first.page);
   await first.page.waitForTimeout(1500);
-  first.app.process().kill("SIGKILL");
-  await first.app.waitForEvent("close").catch(() => {});
+  // On Windows, `app.process()` is a cmd.exe around the app.
+  const pid = await first.app.evaluate(() => process.pid);
+  const closed = first.app.waitForEvent("close");
+  process.kill(pid, "SIGKILL");
+  await closed;
   const second = await launchApp({ userData });
   expect(await shapes(second.page)).toEqual(["rectangle"]);
   await second.close();
