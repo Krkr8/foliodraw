@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { TreeNode } from "../shared/types";
 import { saveOpenBoard } from "./editor/openBoard";
 import { Whiteboard } from "./editor/Whiteboard";
+import { SettingsDialog } from "./settings/SettingsDialog";
 import { Sidebar } from "./sidebar/Sidebar";
 import { UpdateBanner } from "./update/UpdateBanner";
 import { Welcome } from "./Welcome";
@@ -24,6 +25,7 @@ function Workspace() {
   const [openPath, setOpenPath] = useState<string | null>(null);
   // Stays the same when the open document is renamed, so it doesn't start over.
   const [openKey, setOpenKey] = useState(0);
+  const [showSettings, setShowSettings] = useState(false);
   const [newWhiteboard, setNewWhiteboard] = useState(0);
 
   const load = useCallback(async () => {
@@ -62,6 +64,7 @@ function Workspace() {
           if (openPath === from || openPath?.startsWith(`${from}/`)) setOpenPath(to + openPath.slice(from.length));
         }}
         newWhiteboard={newWhiteboard}
+        onSettings={() => setShowSettings(true)}
       />
       {openPath ? (
         <main className="editor">
@@ -79,6 +82,20 @@ function Workspace() {
             </div>
           </div>
         </main>
+      )}
+      {showSettings && (
+        <SettingsDialog
+          vault={root}
+          onVault={(folder) =>
+            void saveOpenBoard()
+              .then(() => vault.use(folder))
+              .then(() => {
+                setOpenKey(openKey + 1);
+                return load();
+              })
+          }
+          onClose={() => setShowSettings(false)}
+        />
       )}
     </div>
   );

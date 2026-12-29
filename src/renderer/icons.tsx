@@ -12,3 +12,6 @@ export const SearchIcon = icon(<><circle cx="11" cy="11" r="6" /><path d="m19.5 
 export const NewWhiteboardIcon = icon(<><path d="M19 12.5V7a2.5 2.5 0 0 0-2.5-2.5h-9A2.5 2.5 0 0 0 5 7v10a2.5 2.5 0 0 0 2.5 2.5H12" /><path d="M18 16v6M15 19h6" /></>);
 export const NewFolderIcon = icon(<><path d="M20 12.5V9a2 2 0 0 0-2-2h-6.2L10 5H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h6" /><path d="M18 16v6M15 19h6" /></>);
 export const ChevronIcon = icon(<path d="m9.5 6.5 5.5 5.5-5.5 5.5" />);
+export const EraserIcon = icon(<><path d="M9 19.5h10.5" /><path d="m13.2 5.3 5.5 5.5a1.5 1.5 0 0 1 0 2.1l-6.6 6.6H8.6l-3.8-3.8a1.5 1.5 0 0 1 0-2.1l8.4-8.3Z" /><path d="m9 9.5 6.2 6.2" /></>);
+export const SettingsIcon = icon(<><path d="M4 7.5h9M17.5 7.5H20M4 16.5h2.5M11 16.5h9" /><circle cx="15.2" cy="7.5" r="2.2" /><circle cx="8.8" cy="16.5" r="2.2" /></>);
+export const HistoryIcon = icon(<><path d="M12 8v4.2l2.8 1.8" /><path d="M4.2 10.5a8 8 0 1 1 .6 5" /><path d="M4 5.5v5h5" /></>);

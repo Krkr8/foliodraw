@@ -6,6 +6,11 @@ import { keepDeleted } from "../../shared/keepDeleted";
 import type { PageFile } from "../../shared/types";
 import { restoreVersion } from "../../shared/restoreVersion";
 import { HistoryDialog } from "../history/HistoryDialog";
+import { HistoryIcon } from "../icons";
+import { HoldEraser } from "../pen/HoldEraser";
+import { attachPenInput } from "../pen/penInput";
+import { rememberedPen, rememberPen } from "../pen/rememberPen";
+import { currentSettings, useSettings } from "../settings/useSettings";
 import { chooseTheme, currentTheme } from "../theme";
 import { ImageStore } from "./images";
 import { setOpenBoard } from "./openBoard";
@@ -60,6 +65,8 @@ function Board({ path, loaded }: { path: string; loaded: PageFile }) {
   const { vault } = window.folio;
   const [state, setState] = useState<SaveState>("saved");
   const [api, setApi] = useState<ExcalidrawImperativeAPI | null>(null);
+  const { eraserSide } = useSettings();
+  const host = useRef<HTMLDivElement>(null);
   const [showHistory, setShowHistory] = useState(false);
   const current = useRef({ path, api });
   current.current = { path, api };
@@ -84,7 +91,7 @@ function Board({ path, loaded }: { path: string; loaded: PageFile }) {
     return {
       saver,
       images,
-      initialData: { elements, appState: { ...loaded.appState, theme: currentTheme() }, scrollToContent: true } satisfies ExcalidrawInitialDataState,
+      initialData: { elements, appState: { ...loaded.appState, ...rememberedPen(), theme: currentTheme() }, scrollToContent: true } satisfies ExcalidrawInitialDataState,
       changed(elements: readonly ExcalidrawElement[], background: string) {
         const now = fingerprint(elements, background);
         if (now === seen) return;
@@ -142,6 +149,8 @@ function Board({ path, loaded }: { path: string; loaded: PageFile }) {
     [],
   );
 
+  useEffect(() => (api ? attachPenInput(host.current!, api, currentSettings) : undefined), [api]);
+
   useEffect(() => {
     if (!api) return;
     void board.images.load(path, loaded.elements).then((files) => api.addFiles(files));
@@ -149,12 +158,13 @@ function Board({ path, loaded }: { path: string; loaded: PageFile }) {
   }, [api]);
 
   return (
-    <>
+    <div className="board" ref={host}>
       <Excalidraw
         excalidrawAPI={setApi}
         initialData={board.initialData}
         onChange={(elements, appState) => {
           chooseTheme(appState.theme);
+          rememberPen(appState);
           if (!appState.isLoading) board.changed(elements, appState.viewBackgroundColor);
         }}
         // Shortcuts work right away, without clicking the canvas first.
@@ -166,7 +176,7 @@ function Board({ path, loaded }: { path: string; loaded: PageFile }) {
         <MainMenu>
           <MainMenu.DefaultItems.SaveAsImage />
           <MainMenu.DefaultItems.SearchMenu />
-          <MainMenu.Item onSelect={() => setShowHistory(true)}>Version history</MainMenu.Item>
+          <MainMenu.Item icon={<HistoryIcon />} onSelect={() => setShowHistory(true)}>Version history</MainMenu.Item>
           <MainMenu.DefaultItems.Help />
           <MainMenu.DefaultItems.ClearCanvas />
           <MainMenu.Separator />
@@ -174,6 +184,7 @@ function Board({ path, loaded }: { path: string; loaded: PageFile }) {
           <MainMenu.DefaultItems.ChangeCanvasBackground />
         </MainMenu>
       </Excalidraw>
+      {api && <HoldEraser api={api} side={eraserSide} />}
       {showHistory && (
         <HistoryDialog
           pageId={loaded.folio.id}
@@ -187,6 +198,6 @@ function Board({ path, loaded }: { path: string; loaded: PageFile }) {
           Couldn't save your last changes. Trying again…
         </p>
       )}
-    </>
+    </div>
   );
 }

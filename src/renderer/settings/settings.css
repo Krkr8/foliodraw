@@ -1,0 +1,64 @@
+.dialog.settings {
+  width: min(520px, calc(100vw - 32px));
+}
+.settings section {
+  margin-top: 20px;
+}
+.settings h3 {
+  margin: 0 0 4px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.setting {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 10px 0;
+  cursor: pointer;
+}
+.settings input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--ui-accent);
+}
+.setting small {
+  display: block;
+  color: var(--ui-muted);
+  font-size: 13px;
+}
+.setting-choice {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  min-height: 40px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.setting-choice legend {
+  float: left;
+  margin-inline-end: auto;
+  padding: 0;
+}
+.setting-choice label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  cursor: pointer;
+}
+.setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.setting-row > :first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.setting-row button {
+  flex: none;
+}

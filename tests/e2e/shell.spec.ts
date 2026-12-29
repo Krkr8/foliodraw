@@ -31,6 +31,7 @@ test("remembers the window size", async () => {
   const userData = await tempDir();
   const first = await launchApp({ userData });
   await first.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setSize(1000, 700));
+  await first.page.waitForFunction(() => innerWidth === 1000); // the desktop applies it a little later
   await first.close();
   const second = await launchApp({ userData });
   expect(await second.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.getSize())).toEqual([1000, 700]);

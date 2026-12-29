@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { FolderNode, TreeNode } from "../../shared/types";
 import { Dialog } from "../Dialog";
 import { saveOpenBoard } from "../editor/openBoard";
-import { FilesIcon, NewFolderIcon, NewWhiteboardIcon, SearchIcon } from "../icons";
+import { FilesIcon, NewFolderIcon, NewWhiteboardIcon, SearchIcon, SettingsIcon } from "../icons";
 import { useStored } from "../stored";
 import { Menu, type MenuEntry } from "./Menu";
 import { Picker } from "./Picker";
@@ -20,12 +20,13 @@ interface Props {
   onRelocate(from: string, to: string): void;
   /** Goes up when something outside asks for a new whiteboard. */
   newWhiteboard: number;
+  onSettings(): void;
 }
 
 const parentOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
 const all = (nodes: TreeNode[]): TreeNode[] => nodes.flatMap((node) => [node, ...(node.type === "folder" ? all(node.children) : [])]);
 
-export function Sidebar({ vaultName, nodes, openPath, onOpen, onChanged, onRelocate, newWhiteboard }: Props) {
+export function Sidebar({ vaultName, nodes, openPath, onOpen, onChanged, onRelocate, newWhiteboard, onSettings }: Props) {
   const { vault } = window.folio;
   const [shown, setShown] = useStored("sidebar", true);
   const [open, setOpen] = useStored<string[]>("expanded", []);
@@ -144,6 +145,9 @@ export function Sidebar({ vaultName, nodes, openPath, onOpen, onChanged, onReloc
         </button>
         <button aria-label="Open quickly" title="Open quickly (Ctrl+P)" onClick={() => void quickOpen()}>
           <SearchIcon />
+        </button>
+        <button className="rail-end" aria-label="Settings" title="Settings" onClick={onSettings}>
+          <SettingsIcon />
         </button>
       </div>
       {shown && (
