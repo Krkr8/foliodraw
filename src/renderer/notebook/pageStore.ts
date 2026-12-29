@@ -113,6 +113,8 @@ export function createPageStore<S extends PageSession>({
   const sizes = new Map<string, number>();
   /** Pages undo could change. */
   const undoable = new Set<string>();
+  /** Pages that aren't loaded but have a shape lying on them, which is with the nearest loaded page until then. */
+  let awaited = new Set<string>();
   /** How many shapes left the canvas, but not Excalidraw's memory. */
   let leftovers = 0;
   let tooMuch = false;
@@ -174,6 +176,10 @@ export function createPageStore<S extends PageSession>({
       return shapes;
     };
 
+    if (!held) {
+      const under = pagesOf(elements, slots);
+      awaited = new Set(elements.flatMap(({ id, isDeleted }) => (isDeleted || pages.has(under.get(id)!) ? [] : [under.get(id)!])));
+    }
     for (const element of elements) {
       gone.delete(element.id);
       const before = known.get(element.id);
@@ -214,6 +220,7 @@ export function createPageStore<S extends PageSession>({
     }
     // Until the other page is saved, the shape stays in this one's file.
     for (const [from, to] of moves) pages.get(from)!.session.saveAfter(pages.get(to)!.session);
+    if (awaited.size && !loading && nextToLoad()) work = loadAll();
   };
 
   /** Shapes never leave the canvas by themselves, deleted ones neither. If some are gone, something put another drawing in their place. */
@@ -414,12 +421,13 @@ export function createPageStore<S extends PageSession>({
     const { middle, inView, wanted } = around(view);
     let room = MOST_SHAPES;
     for (const id of wanted) if (pages.has(id)) room -= sizes.get(id)!;
-    return wanted.find((id) => {
+    const canLoad = (id: string) => {
       if (pages.has(id) || failed.has(id)) return false;
       if (id === middle || (sizes.get(id) ?? 0) <= room) return true;
       tooMuch ||= inView.has(id);
       return false;
-    });
+    };
+    return wanted.find(canLoad) ?? [...awaited].find((id) => slotOf(id) && canLoad(id));
   };
 
   const loadPage = async (pageId: string) => {
@@ -497,6 +505,13 @@ export function createPageStore<S extends PageSession>({
       while (!closed && inUse()) await new Promise((done) => setTimeout(done, 50));
       if (closed) return;
       sync();
+      // A shape over a page that isn't loaded would move along with the wrong one.
+      for (let tries = 0; tries < 10 && awaited.size && (loading || nextToLoad()); tries++) {
+        await (loading ? work : (work = loadAll()));
+        while (!closed && inUse()) await new Promise((done) => setTimeout(done, 50));
+        if (closed) return;
+        sync();
+      }
       failed.clear(); // perhaps they can be read now
       const before = new Map(slots.map((slot) => [slot.id, slot]));
       const after = new Map(next.map((slot) => [slot.id, slot]));

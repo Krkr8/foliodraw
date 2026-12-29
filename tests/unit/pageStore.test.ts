@@ -194,6 +194,50 @@ describe("loading", () => {
     expect(store.loaded()).not.toContain("p001");
     expect(canvas.elements.length).toBeLessThanOrEqual(8000);
   });
+  describe("a shape put on a page that isn't loaded", () => {
+    const settled = () => new Promise((done) => setTimeout(done, 20));
+    const begin = async () => {
+      start(20, { p005: [shape("a", 100, 100)], p012: [shape("there")] });
+      await look(5);
+      expect(store.loaded()).not.toContain("p012");
+      change("a", { y: onCanvas("a").y + 7 * STEP });
+    };
+    it("makes that page load, and goes there", async () => {
+      await begin();
+      await settled();
+      expect(live("p012").sort()).toEqual(["a", "there"]);
+      expect(live("p005")).toEqual([]);
+      expect(sessions.get("p012")!.current.find(({ id }) => id === "a")).toMatchObject({ x: 100, y: 100 });
+    });
+    it("goes there before pages move", async () => {
+      await begin();
+      const [first, ...rest] = ids(20);
+      await store.rearrange(layout([...rest, first!].map(head)), "p005");
+      await settled();
+      expect(live("p012").sort()).toEqual(["a", "there"]);
+      expect(live("p005")).toEqual([]);
+    });
+    it("goes there after the notebook was closed and opened again", async () => {
+      await begin();
+      store.close();
+      expect(live("p007")).toEqual(["a"]); // the nearest page that was loaded
+      const disk = onDisk;
+      start(20, disk);
+      await look(5);
+      await settled();
+      expect(live("p012").sort()).toEqual(["a", "there"]);
+    });
+    it("stays with the nearest one if that page can't be read", async () => {
+      start(3, { p000: [shape("a", 100, 100)] });
+      slots = layout(["p000", "p001", "p002", "p003", "p004", "broken"].map(head));
+      await store.rearrange(slots);
+      await look(0);
+      change("a", { y: onCanvas("a").y + 5 * STEP });
+      await settled();
+      expect(store.failed.has("broken")).toBe(true);
+      expect([...sessions.keys()].flatMap((id) => live(id))).toEqual(["a"]);
+    });
+  });
   it("tries a page again that couldn't be read", async () => {
     start(3);
     slots = layout(["p000", "broken", "p002"].map(head));
