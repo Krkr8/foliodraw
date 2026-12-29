@@ -1,6 +1,10 @@
 import { app, BrowserWindow, Menu, shell } from "electron";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { APP_ORIGIN, registerAppScheme, serveApp } from "./appProtocol";
+import { registerIpc } from "./ipc";
+import { SettingsStore } from "./settings";
+import { Updater } from "./update/updater";
 import { loadWindowState, saveWindowState } from "./windowState";
 
 if (process.env.FOLIODRAW_USER_DATA) app.setPath("userData", process.env.FOLIODRAW_USER_DATA);
@@ -58,6 +62,15 @@ if (!app.requestSingleInstanceLock()) {
   void app.whenReady().then(() => {
     Menu.setApplicationMenu(null);
     serveApp(join(import.meta.dirname, "../renderer"));
+    const settings = new SettingsStore(join(app.getPath("userData"), "settings.json"));
+    const updater = new Updater(
+      () => settings.get().checkForUpdates,
+      (status) => window?.webContents.send("update:changed", status),
+    );
+    registerIpc({ updater });
     createWindow();
+    updater.start();
+    // Lets tool/test-update.mjs see which version came back after an update.
+    if (process.env.FOLIODRAW_TEST) writeFileSync(join(app.getPath("userData"), "running.txt"), `${app.getVersion()} ${process.pid}`);
   });
 }

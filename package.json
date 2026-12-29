@@ -21,7 +21,8 @@
     "e2e": "node tool/e2e.mjs",
     "check": "node tool/check.mjs",
     "dist": "node tool/dist.mjs",
-    "dist:test": "node tool/test-packages.mjs"
+    "dist:test": "node tool/test-packages.mjs",
+    "update:test": "node tool/test-update.mjs"
   },
   "devDependencies": {
     "@excalidraw/excalidraw": "0.18.1",
