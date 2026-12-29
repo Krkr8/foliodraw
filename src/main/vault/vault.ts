@@ -1,13 +1,16 @@
 import { createHash, randomUUID } from "node:crypto";
-import { readFileSync, type Dirent } from "node:fs";
-import { copyFile, mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
+import { constants, createReadStream, readFileSync, type Dirent } from "node:fs";
+import { chmod, copyFile, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import { pipeline } from "node:stream/promises";
 import { setTimeout as wait } from "node:timers/promises";
+import { generateNKeysBetween } from "fractional-indexing";
 import { DamagedPage, parsePage } from "../../shared/checkPage";
 import { mergeHeads } from "../../shared/stamped";
 import { A4 } from "../../shared/strip";
 import type {
   Asset,
+  AssetPart,
   DeletedPage,
   DocumentFile,
   DocumentKind,
@@ -18,6 +21,7 @@ import type {
   PageHead,
   PageSize,
   PaperStyle,
+  PdfPlace,
   SaveResult,
   Side,
   Stamped,
@@ -27,7 +31,7 @@ import type {
 import { FileChanged, renameWithRetry, writeAtomic } from "./atomicWrite";
 import { History } from "./history";
 import { checkId, isId } from "./ids";
-import { BadName, checkName, DOCUMENT_ENDING, nameKey } from "./names";
+import { BadName, checkName, DOCUMENT_ENDING, nameKey, usableName } from "./names";
 import { headIn, readHead } from "./pageHead";
 import { byPosition, positionAfter } from "../../shared/positions";
 
@@ -164,7 +168,7 @@ export class Vault {
     return path;
   }
 
-  private newPage(document: DocumentFile, position: string, details: { size?: PageSize; paper?: PaperStyle | null } = {}): PageFile {
+  private newPage(document: DocumentFile, position: string, details: { size?: PageSize; paper?: PaperStyle | null; pdf?: PdfPlace } = {}): PageFile {
     const { notebook } = document;
     return {
       type: "excalidraw",
@@ -177,6 +181,7 @@ export class Vault {
         position: this.stamp(position),
         deleted: this.stamp(false),
         ...(notebook && { size: this.stamp(details.size ?? notebook.size.v), paper: this.stamp(details.paper ?? null) }),
+        ...(details.pdf && { pdf: details.pdf }),
       },
       elements: [],
       appState: { viewBackgroundColor: "#ffffff" },
@@ -184,29 +189,84 @@ export class Vault {
     };
   }
 
-  async createDocument(parent: string, name: string, kind: DocumentKind = "whiteboard"): Promise<string> {
-    const path = await this.free(parent, name, true);
-    const document: DocumentFile = {
+  private newDocument(kind: DocumentKind, size: PageSize = A4): DocumentFile {
+    return {
       format: 1,
       id: randomUUID(),
       kind,
       createdAt: Date.now(),
-      ...(kind === "notebook" && { notebook: { side: this.stamp<Side>("left"), paper: this.stamp<PaperStyle>("grid"), size: this.stamp(A4) } }),
+      ...(kind !== "whiteboard" && { notebook: { side: this.stamp<Side>("left"), paper: this.stamp<PaperStyle>("grid"), size: this.stamp(size) } }),
     };
+  }
+
+  async createDocument(parent: string, name: string, kind: DocumentKind = "whiteboard"): Promise<string> {
+    const path = await this.free(parent, name, true);
+    const document = this.newDocument(kind);
     const page = this.newPage(document, "a0");
+    await this.make(parent, path, document, async (temp) => writeAtomic(join(temp, "pages", `${page.folio.id}.json`), JSON.stringify(page)));
+    return path;
+  }
+
+  /**
+   * Makes a document from a PDF, given as its bytes or where it is, with a page
+   * for each of its pages. Nobody typed the name, so it's changed if it can't be used.
+   */
+  async importPdf(parent: string, name: string, source: Uint8Array | string, sizes: readonly PageSize[]): Promise<string> {
+    if (!sizes.length) throw new Error("That PDF has no pages");
+    const path = await this.freeFor(parent, usableName(name, "PDF"));
+    const document = this.newDocument("pdf", sizes[0]);
+    await this.make(parent, path, document, async (temp) => {
+      const file = await this.keepPdf(join(temp, "assets"), source);
+      const positions = generateNKeysBetween(null, null, sizes.length);
+      const waiting = sizes.map((size, i) => this.newPage(document, positions[i]!, { size, pdf: { file, page: i + 1 } }));
+      // Nobody sees this folder yet, so the files don't have to appear in one step.
+      const work = async () => {
+        for (let page = waiting.pop(); page; page = waiting.pop()) await writeFile(join(temp, "pages", `${page.folio.id}.json`), JSON.stringify(page), { flush: true });
+      };
+      await Promise.all(Array.from({ length: 32 }, work));
+    });
+    return path;
+  }
+
+  /** Stores a PDF under the digest of what's in it, which is its id. */
+  private async keepPdf(assets: string, source: Uint8Array | string): Promise<string> {
+    const temp = join(assets, `.${randomUUID()}.tmp`);
+    try {
+      if (typeof source === "string") {
+        await copyFile(source, temp, constants.COPYFILE_FICLONE);
+        await chmod(temp, 0o644); // the original may be write-protected
+      } else await writeFile(temp, source);
+      const hash = createHash("sha256");
+      await pipeline(createReadStream(temp), hash);
+      const id = hash.digest("hex");
+      const file = await open(temp, "r+");
+      try {
+        await file.sync();
+      } finally {
+        await file.close();
+      }
+      await rename(temp, join(assets, `${id}.pdf`));
+      return id;
+    } catch (error) {
+      await rm(temp, { force: true });
+      throw error;
+    }
+  }
+
+  /** Writes a new document. */
+  private async make(parent: string, path: string, document: DocumentFile, fill: (temp: string) => Promise<void>): Promise<void> {
     // Made under a hidden name first, so a half-made document never shows up.
     const temp = join(this.locateFolder(parent), `.new-${document.id}`);
     try {
       await mkdir(join(temp, "pages"), { recursive: true });
       await mkdir(join(temp, "assets"));
       await writeAtomic(join(temp, "document.json"), JSON.stringify(document));
-      await writeAtomic(join(temp, "pages", `${page.folio.id}.json`), JSON.stringify(page));
+      await fill(temp);
       await renameWithRetry(temp, this.locate(path));
     } catch (error) {
       await rm(temp, { recursive: true, force: true });
       throw error;
     }
-    return path;
   }
 
   /** Opens a document: what it is and which pages it has. Their shapes come with `readPage`. */
@@ -526,6 +586,26 @@ export class Vault {
     return { mime, bytes: new Uint8Array(await readFile(join(this.locate(docPath), "assets", name))) };
   }
 
+  /** Part of a file, for those that are too large to read at once. */
+  async readAssetPart(docPath: string, fileId: string, from: number, to: number): Promise<AssetPart> {
+    const name = await this.findAsset(docPath, fileId);
+    if (!name) throw new Error("That file is missing");
+    const file = await open(join(this.locate(docPath), "assets", name), "r");
+    try {
+      const { size } = await file.stat();
+      const bytes = new Uint8Array(Math.max(0, Math.min(to, size) - from));
+      let done = 0;
+      while (done < bytes.length) {
+        const { bytesRead } = await file.read(bytes, done, bytes.length - done, from + done);
+        if (!bytesRead) break;
+        done += bytesRead;
+      }
+      return { bytes: bytes.subarray(0, done), size };
+    } finally {
+      await file.close();
+    }
+  }
+
   async rename(path: string, name: string): Promise<string> {
     const to = await this.free(parentOf(path), name, isDocument(path), path);
     if (to !== path) await renameWithRetry(this.locate(path), this.locate(to));
@@ -595,6 +675,14 @@ export class Vault {
     const clash = taken.find((other) => nameKey(other) === nameKey(wanted) && inside(parent, other) !== except);
     if (clash) throw new BadName(`There's already something named ${displayName(clash)} here.`);
     return inside(parent, wanted);
+  }
+
+  /** The path for a new document that may get a number after its name. */
+  private async freeFor(parent: string, name: string): Promise<string> {
+    const taken = new Set((await readdir(this.locateFolder(parent))).map(nameKey));
+    let numbered = name;
+    for (let number = 2; taken.has(nameKey(numbered + DOCUMENT_ENDING)); number++) numbered = `${name} ${number}`;
+    return this.free(parent, numbered, true);
   }
 
   private async readDocument(path: string): Promise<DocumentFile> {

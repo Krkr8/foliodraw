@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from "electron";
+import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { FolioBridge } from "../shared/bridge";
 
 const ask =
@@ -17,6 +17,9 @@ const listen =
     ipcRenderer.on(channel, handler);
     return () => void ipcRenderer.off(channel, handler);
   };
+
+/** Where a file is, so the main process can copy it without holding all of it. Files that aren't on a disk go as they are. */
+const sourceOf = async (file: File) => webUtils.getPathForFile(file) || new Uint8Array(await file.arrayBuffer());
 
 const bridge: FolioBridge = {
   isTest: process.env.FOLIODRAW_TEST === "1",
@@ -51,6 +54,7 @@ const bridge: FolioBridge = {
     tree: ask("vault:tree"),
     createFolder: ask("vault:createFolder"),
     createDocument: ask("vault:createDocument"),
+    importPdf: async (parent, name, file, pages) => ask("vault:importPdf")(parent, name, await sourceOf(file), pages),
     open: ask("vault:open"),
     pathOf: ask("vault:pathOf"),
     readPage: ask("vault:readPage"),
@@ -66,6 +70,7 @@ const bridge: FolioBridge = {
     keepVersion: ask("vault:keepVersion"),
     addAsset: ask("vault:addAsset"),
     readAsset: ask("vault:readAsset"),
+    readAssetPart: ask("vault:readAssetPart"),
     rename: ask("vault:rename"),
     move: ask("vault:move"),
     trash: ask("vault:trash"),

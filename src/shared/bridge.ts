@@ -1,6 +1,7 @@
 import type { Settings } from "./settings";
 import type {
   Asset,
+  AssetPart,
   DeletedPage,
   DocumentFile,
   DocumentKind,
@@ -67,6 +68,8 @@ export interface FolioBridge {
     tree(): Promise<TreeNode[]>;
     createFolder(parent: string, name: string): Promise<string>;
     createDocument(parent: string, name: string, kind?: DocumentKind): Promise<string>;
+    /** Makes a document from a PDF, with a page for each of these sizes. A name that can't be used or is taken gets changed. */
+    importPdf(parent: string, name: string, file: File, pages: PageSize[]): Promise<string>;
     open(path: string): Promise<OpenDocument>;
     /** Where the document with this id is now, or null. */
     pathOf(docId: string): Promise<string | null>;
@@ -90,6 +93,8 @@ export interface FolioBridge {
     keepVersion(page: PageFile): Promise<void>;
     addAsset(docPath: string, fileId: string, mime: string, bytes: Uint8Array): Promise<void>;
     readAsset(docPath: string, fileId: string): Promise<Asset>;
+    /** The bytes from `from` up to `to`, or to the file's end. */
+    readAssetPart(docPath: string, fileId: string, from: number, to: number): Promise<AssetPart>;
     rename(path: string, name: string): Promise<string>;
     move(path: string, folder: string): Promise<string>;
     trash(path: string): Promise<void>;

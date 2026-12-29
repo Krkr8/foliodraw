@@ -11,7 +11,8 @@ export interface Stamped<T> {
   d: string;
 }
 
-export type DocumentKind = "whiteboard" | "notebook";
+/** A "pdf" is a notebook that was made from a PDF. */
+export type DocumentKind = "whiteboard" | "notebook" | "pdf";
 /** Where a notebook's margin is, and with it which way its pages turn. */
 export type Side = "left" | "right";
 export type PaperStyle = "blank" | "grid" | "lines" | "dots";
@@ -27,7 +28,7 @@ export interface DocumentFile {
   id: string;
   kind: DocumentKind;
   createdAt: number;
-  /** Only in notebooks. `size` is for new pages. */
+  /** Not in whiteboards. `size` is for new pages. */
   notebook?: { side: Stamped<Side>; paper: Stamped<PaperStyle>; size: Stamped<PageSize> };
 }
 
@@ -39,10 +40,18 @@ export interface PageHead {
   /** Sorts pages; equal positions are ordered by page id. */
   position: Stamped<string>;
   deleted: Stamped<boolean>;
-  /** Only in notebooks, like `paper`. */
+  /** Not in whiteboards, like `paper`. */
   size?: Stamped<PageSize>;
   /** null: the same as the notebook's. */
   paper?: Stamped<PaperStyle | null>;
+  /** What's printed on it. Never changes. */
+  pdf?: PdfPlace;
+}
+
+/** A page of a PDF in the document's `assets` folder, counted from 1. */
+export interface PdfPlace {
+  file: string;
+  page: number;
 }
 
 /** `<name>.folio/pages/<id>.json`: an Excalidraw file with a `folio` block. */
@@ -120,4 +129,10 @@ export interface Version {
 export interface Asset {
   mime: string;
   bytes: Uint8Array<ArrayBuffer>;
+}
+
+export interface AssetPart {
+  bytes: Uint8Array<ArrayBuffer>;
+  /** Of the whole file. */
+  size: number;
 }

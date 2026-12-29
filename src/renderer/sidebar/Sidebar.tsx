@@ -1,13 +1,20 @@
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { DocumentKind, FolderNode, TreeNode } from "../../shared/types";
 import { Dialog } from "../Dialog";
 import { dropSessions, saveAll } from "../editor/sessions";
-import { FilesIcon, NewFolderIcon, NewNotebookIcon, NewWhiteboardIcon, SearchIcon, SettingsIcon } from "../icons";
+import { FilesIcon, ImportPdfIcon, NewFolderIcon, NewNotebookIcon, NewWhiteboardIcon, SearchIcon, SettingsIcon } from "../icons";
+import { importPdf, isPdf } from "../pdf/importPdf";
 import { useStored } from "../stored";
 import { Menu, type MenuEntry } from "./Menu";
 import { Picker } from "./Picker";
 import { Tree, type Editing } from "./Tree";
 import "./sidebar.css";
+
+/** A PDF is imported, the others are made. */
+export interface Wanted {
+  kind: DocumentKind;
+  times: number;
+}
 
 interface Props {
   vaultName: string;
@@ -21,7 +28,7 @@ interface Props {
   /** Moves or renames; follows the open document. */
   onRelocate(from: string, to: string): void;
   /** Set when something outside asks for a new document; `times` goes up with each. */
-  wanted: { kind: DocumentKind; times: number } | null;
+  wanted: Wanted | null;
   onSettings(): void;
 }
 
@@ -37,6 +44,9 @@ export function Sidebar({ vaultName, nodes, openPath, openKey, onOpen, onChanged
   const [deleting, setDeleting] = useState<TreeNode | null>(null);
   const [picker, setPicker] = useState<{ type: "open"; recent: string[] } | { type: "move"; node: TreeNode } | null>(null);
   const [problem, setProblem] = useState("");
+  const [importing, setImporting] = useState("");
+  const chooser = useRef<HTMLInputElement>(null);
+  const importInto = useRef("");
 
   const everything = all(nodes);
   const expand = (path: string) => {
@@ -54,6 +64,54 @@ export function Sidebar({ vaultName, nodes, openPath, openKey, onOpen, onChanged
     await onChanged();
   };
 
+  const choosePdfs = (folder: string) => {
+    importInto.current = folder;
+    chooser.current!.click();
+  };
+  /** Makes a document from each file and opens the first one. */
+  const importFiles = async (files: File[], folder: string) => {
+    if (!files.length || importing) return;
+    const before = openKey();
+    const problems: string[] = [];
+    let first: string | undefined;
+    for (const file of files) {
+      setImporting(file.name);
+      try {
+        const path = await importPdf(file, folder);
+        first ??= path;
+      } catch (error) {
+        problems.push(`${file.name}: ${(error as Error).message}`);
+      }
+    }
+    setImporting("");
+    await onChanged();
+    setProblem(problems.join("\n"));
+    if (folder) expand(folder);
+    // Opening something else in the meantime means that one.
+    if (first && openKey() === before) onOpen(first);
+  };
+
+  // A PDF dropped beside the files goes next to the open document. Excalidraw would only say that it can't use it.
+  useEffect(() => {
+    const isOurs = (event: DragEvent) => !(event.target as Element).closest?.(".tree, dialog") && event.dataTransfer?.types.includes("Files");
+    const over = (event: DragEvent) => {
+      if (isOurs(event) && !(event.target as Element).closest(".excalidraw")) event.preventDefault();
+    };
+    const dropped = (event: DragEvent) => {
+      const files = [...(event.dataTransfer?.files ?? [])];
+      if (!isOurs(event) || !files.some(isPdf)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      void importFiles(files, parentOf(openPath ?? ""));
+    };
+    addEventListener("dragover", over);
+    addEventListener("drop", dropped, true);
+    return () => {
+      removeEventListener("dragover", over);
+      removeEventListener("drop", dropped, true);
+    };
+  });
+
   const startNew = (kind: "folder" | DocumentKind, parent = "") => {
     setShown(true);
     if (parent) expand(parent);
@@ -62,7 +120,8 @@ export function Sidebar({ vaultName, nodes, openPath, openKey, onOpen, onChanged
   const quickOpen = async () => setPicker({ type: "open", recent: await vault.recent() });
 
   useEffect(() => {
-    if (wanted) startNew(wanted.kind);
+    if (wanted?.kind === "pdf") choosePdfs("");
+    else if (wanted) startNew(wanted.kind);
   }, [wanted]);
 
   // The open document is always visible in the tree.
@@ -119,6 +178,7 @@ export function Sidebar({ vaultName, nodes, openPath, openKey, onOpen, onChanged
       { label: "New whiteboard", action: () => startNew("whiteboard", inFolder) },
       { label: "New notebook", action: () => startNew("notebook", inFolder) },
       { label: "New folder", action: () => startNew("folder", inFolder) },
+      { label: "Import PDF…", action: () => choosePdfs(inFolder) },
       ...(node
         ? [
             { label: "Rename", action: () => setEditing({ type: "rename", path: node.path }) },
@@ -152,6 +212,9 @@ export function Sidebar({ vaultName, nodes, openPath, openKey, onOpen, onChanged
         <button aria-label="Open quickly" title="Open quickly (Ctrl+P)" onClick={() => void quickOpen()}>
           <SearchIcon />
         </button>
+        <button aria-label="Import PDF" title="Import PDF…" onClick={() => choosePdfs("")}>
+          <ImportPdfIcon />
+        </button>
         <button className="rail-end" aria-label="Settings" title="Settings" onClick={onSettings}>
           <SettingsIcon />
         </button>
@@ -172,6 +235,11 @@ export function Sidebar({ vaultName, nodes, openPath, openKey, onOpen, onChanged
               <NewFolderIcon />
             </button>
           </header>
+          {importing && (
+            <p className="files-note" role="status" aria-label="Importing">
+              Importing <bdi>{importing}</bdi>…
+            </p>
+          )}
           {problem && (
             <p className="files-problem" role="alert">
               {problem}
@@ -188,11 +256,24 @@ export function Sidebar({ vaultName, nodes, openPath, openKey, onOpen, onChanged
             onRename={(path) => setEditing({ type: "rename", path })}
             onDelete={setDeleting}
             onMove={(path, folder) => void move(path, folder)}
+            onFiles={(files, folder) => void importFiles(files, folder)}
             onName={saveName}
             onCancelName={() => setEditing(null)}
           />
         </div>
       )}
+      <input
+        ref={chooser}
+        type="file"
+        accept=".pdf,application/pdf"
+        multiple
+        hidden
+        onChange={(event) => {
+          const files = [...event.target.files!];
+          event.target.value = ""; // choosing the same file again is a change, too
+          void importFiles(files, importInto.current);
+        }}
+      />
       {menu && <Menu at={menu.at} entries={entries(menu.node)} onClose={() => setMenu(null)} />}
       {picker?.type === "open" && <Picker label="Open quickly" items={openItems(picker.recent)} limit={10} onPick={onOpen} onClose={() => setPicker(null)} />}
       {picker?.type === "move" && (

@@ -48,8 +48,15 @@
   margin: 4px 12px 8px 0;
   color: var(--ui-danger);
 }
-.files-problem {
+.files-problem,
+.files-note {
   margin-inline-start: 16px;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+.files-note {
+  margin-block: 4px 8px;
+  color: var(--ui-muted);
 }
 .tree {
   flex: 1;

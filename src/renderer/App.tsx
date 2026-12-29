@@ -4,7 +4,7 @@ import { SaveProblems } from "./editor/SaveProblems";
 import { dropSessions, followSessions, pathsById, relocateSessions, saveAll } from "./editor/sessions";
 import { Editor } from "./editor/Editor";
 import { SettingsDialog } from "./settings/SettingsDialog";
-import { Sidebar } from "./sidebar/Sidebar";
+import { Sidebar, type Wanted } from "./sidebar/Sidebar";
 import { UpdateBanner } from "./update/UpdateBanner";
 import { Welcome } from "./Welcome";
 
@@ -34,7 +34,7 @@ function Workspace() {
   // Read and changed by work that waited for the disk, when a render's values are out of date.
   const current = useRef({ opened, nodes });
   const [showSettings, setShowSettings] = useState(false);
-  const [wanted, setWanted] = useState<{ kind: DocumentKind; times: number } | null>(null);
+  const [wanted, setWanted] = useState<Wanted | null>(null);
   const start = (kind: DocumentKind) => setWanted({ kind, times: (wanted?.times ?? 0) + 1 });
 
   const setOpened = (next: Opened) => {
@@ -136,12 +136,13 @@ function Workspace() {
         <main className="screen" data-screen="empty">
           <div>
             <h1>Nothing is open</h1>
-            <p>Pick something from the files on the left, or start with a new whiteboard or notebook.</p>
+            <p>Pick something from the files on the left, start with a new whiteboard or notebook, or write on a PDF.</p>
             <div className="screen-actions">
               <button className="primary" onClick={() => start("whiteboard")}>
                 New whiteboard
               </button>
               <button onClick={() => start("notebook")}>New notebook</button>
+              <button onClick={() => start("pdf")}>Import PDF…</button>
             </div>
           </div>
         </main>

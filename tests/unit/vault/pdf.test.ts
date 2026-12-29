@@ -1,0 +1,117 @@
+import { createHash } from "node:crypto";
+import { chmod, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { Vault } from "../../../src/main/vault/vault";
+
+let root: string;
+let vault: Vault;
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), "foliodraw-pdf-"));
+  vault = new Vault(root, "device-1");
+});
+afterEach(async () => {
+  await vault.idle();
+  await rm(root, { recursive: true, force: true });
+});
+
+const bytes = new TextEncoder().encode("%PDF-1.7 a small file");
+const id = createHash("sha256").update(bytes).digest("hex");
+const sizes = [
+  { width: 794, height: 1123 },
+  { width: 1123, height: 794 },
+  { width: 300, height: 400 },
+];
+
+describe("importing a PDF", () => {
+  it("makes a page for each of the file's pages, and stores the file once", async () => {
+    const path = await vault.importPdf("", "Slides", bytes, sizes);
+    expect(path).toBe("Slides.folio");
+    const { document, pages, skipped, unreadable } = await vault.open(path);
+    expect(document).toMatchObject({ kind: "pdf", notebook: { side: { v: "left" }, size: { v: sizes[0] } } });
+    expect(pages.map(({ pdf }) => pdf)).toEqual([1, 2, 3].map((page) => ({ file: id, page })));
+    expect(pages.map(({ size }) => size!.v)).toEqual(sizes);
+    expect([skipped, unreadable]).toEqual([[], []]);
+    expect(await readdir(join(root, path, "assets"))).toEqual([`${id}.pdf`]);
+    expect(new Uint8Array(await readFile(join(root, path, "assets", `${id}.pdf`)))).toEqual(bytes);
+    expect(await vault.tree()).toMatchObject([{ name: "Slides", kind: "pdf" }]);
+  });
+
+  it("copies a file from its place", async () => {
+    const from = join(root, "original.pdf");
+    await writeFile(from, bytes);
+    const path = await vault.importPdf("", "Slides", from, sizes.slice(0, 1));
+    expect(await readdir(join(root, path, "assets"))).toEqual([`${id}.pdf`]);
+    expect(new Uint8Array(await readFile(from))).toEqual(bytes);
+  });
+
+  it("copies a file that's write-protected, and the copy isn't", async () => {
+    const from = join(root, "original.pdf");
+    await writeFile(from, bytes);
+    await chmod(from, 0o444);
+    const path = await vault.importPdf("", "Slides", from, sizes);
+    expect((await stat(join(root, path, "assets", `${id}.pdf`))).mode & 0o200).toBe(0o200);
+    await chmod(from, 0o644); // Windows couldn't delete it
+  });
+
+  it("gives it a name that's free and works on every system", async () => {
+    const names = [];
+    for (const name of ["Slides", "slides", "Slides", "Physics: what?", "  ...  ", "con", "x".repeat(300), "ملاحظات"]) names.push(await vault.importPdf("", name, bytes, sizes));
+    expect(names).toEqual(["Slides", "slides 2", "Slides 3", "Physics what", "PDF", "con PDF", "x".repeat(110), "ملاحظات"].map((name) => `${name}.folio`));
+  });
+
+  it("leaves nothing behind if it fails", async () => {
+    await expect(vault.importPdf("", "Slides", join(root, "gone.pdf"), sizes)).rejects.toThrow();
+    await expect(vault.importPdf("", "Slides", bytes, [])).rejects.toThrow();
+    expect(await readdir(root)).toEqual([]);
+  });
+
+  it("imports 1,000 pages in under 2 seconds", async () => {
+    const start = performance.now();
+    const path = await vault.importPdf("", "Long", bytes, Array.from({ length: 1000 }, () => sizes[0]!));
+    expect(performance.now() - start).toBeLessThan(2000);
+    const { pages } = await vault.open(path);
+    expect(pages.map(({ pdf }) => pdf!.page)).toEqual(Array.from({ length: 1000 }, (_, i) => i + 1));
+  });
+});
+
+describe("reading parts of it", () => {
+  it("gives what was asked for, and the whole size", async () => {
+    const path = await vault.importPdf("", "Slides", bytes, sizes);
+    const part = await vault.readAssetPart(path, id, 5, 8);
+    expect(new TextDecoder().decode(part.bytes)).toBe("1.7");
+    expect(part.size).toBe(bytes.length);
+    expect((await vault.readAssetPart(path, id, 10, 9999)).bytes).toEqual(bytes.slice(10));
+    expect((await vault.readAssetPart(path, id, 9999, 99999)).bytes).toHaveLength(0);
+  });
+  it("refuses ids that lead elsewhere, and says if it's missing", async () => {
+    const path = await vault.importPdf("", "Slides", bytes, sizes);
+    await expect(vault.readAssetPart(path, "../document", 0, 9)).rejects.toThrow();
+    await expect(vault.readAssetPart(path, "nothing", 0, 9)).rejects.toThrow("missing");
+  });
+});
+
+it("keeps a page's place in the PDF when its details change, and when its document is copied", async () => {
+  const path = await vault.importPdf("", "Slides", bytes, sizes);
+  const [first, second] = (await vault.open(path)).pages;
+  await vault.movePage(path, first!.id, second!.id);
+  await vault.changePage(path, first!.id, { deleted: true });
+  await vault.changePage(path, first!.id, { deleted: false });
+  expect((await vault.open(path)).pages.map(({ pdf }) => pdf!.page)).toEqual([2, 1, 3]);
+  const { page, rev } = await vault.readPage(path, first!.id);
+  await vault.writePage(path, page, rev);
+  expect((await vault.open(path)).pages.map(({ pdf }) => pdf!.page)).toEqual([2, 1, 3]);
+  expect((await stat(join(root, path, "assets", `${id}.pdf`))).size).toBe(bytes.length);
+});
+
+it("doesn't use a page that points nowhere", async () => {
+  const path = await vault.importPdf("", "Slides", bytes, sizes);
+  const [first] = (await vault.open(path)).pages;
+  const file = join(root, path, "pages", `${first!.id}.json`);
+  for (const pdf of [{ file: "../../x", page: 1 }, { file: id, page: 0 }, { file: id, page: 1.5 }, "x"]) {
+    const page = JSON.parse(await readFile(file, "utf8"));
+    await writeFile(file, JSON.stringify({ ...page, folio: { ...page.folio, pdf } }));
+    expect((await vault.open(path)).pages, JSON.stringify(pdf)).toHaveLength(2);
+  }
+});

@@ -24,5 +24,14 @@ export function checkName(input: string): string {
   return name;
 }
 
+/** The nearest name that can be used, for names nobody typed, such as a file's. Short enough to add a number. */
+export function usableName(input: string, otherwise: string): string {
+  let name = input.normalize("NFC").replace(/[<>:"/\\|?*\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ");
+  while (name.length > 110 || Buffer.byteLength(name) > 220) name = [...name].slice(0, -1).join("");
+  name = name.replace(/^[\s.]+|[\s.]+$/g, "");
+  if (!name) return otherwise;
+  return WINDOWS_DEVICES.test(name) || name.toLowerCase().endsWith(DOCUMENT_ENDING) ? `${name} ${otherwise}` : name;
+}
+
 /** Equal for names that Windows can't tell apart. */
 export const nameKey = (name: string) => name.normalize("NFC").toLowerCase();

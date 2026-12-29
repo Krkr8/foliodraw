@@ -5,7 +5,7 @@ import { BrokenBoard, ErrorBoundary } from "./ErrorBoundary";
 import { openPage, type Session } from "./sessions";
 import { Whiteboard } from "./Whiteboard";
 
-type Opened = { kind: "whiteboard"; session: Session } | { kind: "notebook"; document: OpenDocument };
+type Opened = { kind: "whiteboard"; session: Session } | { kind: "pages"; document: OpenDocument };
 
 /** One open document. Give it a new key for another document; a rename doesn't need one. */
 export function Editor({ path }: { path: string }) {
@@ -17,12 +17,13 @@ export function Editor({ path }: { path: string }) {
     const open = async () => {
       const document = await window.folio.vault.open(path);
       const { kind, id } = document.document;
+      const what = kind === "pdf" ? "document" : kind;
       const { skipped, unreadable, pages } = document;
-      const notices = skipped.length ? [`This ${kind}'s folder has files FolioDraw doesn't use, perhaps second copies from a sync program: ${skipped.join(", ")}`] : [];
-      if (unreadable.length) notices.push(`${unreadable.length === 1 ? "One page" : `${unreadable.length} pages`} of this ${kind} can't be read right now. The files are still in its folder.`);
-      if (kind === "notebook") {
+      const notices = skipped.length ? [`This ${what}'s folder has files FolioDraw doesn't use, perhaps second copies from a sync program: ${skipped.join(", ")}`] : [];
+      if (unreadable.length) notices.push(`${unreadable.length === 1 ? "One page" : `${unreadable.length} pages`} of this ${what} can't be read right now. The files are still in its folder.`);
+      if (kind !== "whiteboard") {
         if (!current) return;
-        setOpened({ kind, document });
+        setOpened({ kind: "pages", document });
       } else {
         const { session, recovered } = await openPage(path, id, pages[0]!.id);
         if (!current) return;

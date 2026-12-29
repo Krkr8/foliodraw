@@ -68,6 +68,7 @@ export function registerIpc({ settings, library, updater, vaults }: { settings: 
     "tree",
     "createFolder",
     "createDocument",
+    "importPdf",
     "open",
     "pathOf",
     "readPage",
@@ -83,6 +84,7 @@ export function registerIpc({ settings, library, updater, vaults }: { settings: 
     "keepVersion",
     "addAsset",
     "readAsset",
+    "readAssetPart",
     "trash",
   ] as const;
   for (const method of methods) {

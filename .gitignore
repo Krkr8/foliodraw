@@ -5,3 +5,4 @@ test-results/
 playwright-report/
 .superpowers/
 src/renderer/public/fonts/
+src/renderer/public/pdf/
