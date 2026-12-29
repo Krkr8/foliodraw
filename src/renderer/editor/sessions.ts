@@ -1,20 +1,26 @@
-import { CaptureUpdateAction, hashElementsVersion, reconcileElements, restoreElements } from "@excalidraw/excalidraw";
+import { hashElementsVersion, reconcileElements, restoreElements } from "@excalidraw/excalidraw";
 import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
-import type { AppState, BinaryFiles, ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
+import type { AppState, BinaryFiles } from "@excalidraw/excalidraw/types";
 import { keepDeleted } from "../../shared/keepDeleted";
+import { inOrder } from "../../shared/orderKeys";
 import { restoreVersion } from "../../shared/restoreVersion";
 import { mergeHeads } from "../../shared/stamped";
-import type { PageFile, TreeNode } from "../../shared/types";
+import type { PageChange, PageFile, TreeNode } from "../../shared/types";
+import type { Canvas } from "./canvas";
 import { ImageStore } from "./images";
 import { createSaver, type SaveState } from "./saver";
 
 /*
- * A session is a document with everything about it that isn't on disk yet. It
- * belongs to the document, not to the editor: when someone opens another
- * document, the old session goes on until its last change is saved.
+ * A session is a page with everything about it that isn't on disk yet: a
+ * whiteboard's only page, or one of a notebook's. It belongs to the page, not
+ * to the editor: when someone opens another document, the old session goes on
+ * until its last change is saved.
  */
 
 type Remote = Parameters<typeof reconcileElements>[1];
+
+/** Fills in what a file from another version or program leaves out. */
+const read = (elements: readonly ExcalidrawElement[]) => restoreElements(inOrder(elements), null);
 
 /** Changes when any shape or the background changes. */
 const fingerprint = (elements: readonly ExcalidrawElement[], background: string) => `${hashElementsVersion(elements)} ${elements.length} ${background}`;
@@ -31,6 +37,7 @@ function isBigLoss(before: readonly ExcalidrawElement[], now: readonly Excalidra
 }
 
 const { vault } = window.folio;
+/** By page id. */
 const sessions = new Map<string, Session>();
 const listeners = new Set<() => void>();
 let snapshot: readonly Session[] = [];
@@ -51,7 +58,7 @@ export class Session {
   readonly images = new ImageStore();
   /** The page with every change so far, saved or not. */
   page: PageFile;
-  private canvas: ExcalidrawImperativeAPI | null = null;
+  private canvas: Canvas | null = null;
   /** What the canvas last showed, to tell real changes from others. */
   private seen = "";
   /** The background on disk, to notice when another program changed it. */
@@ -59,6 +66,8 @@ export class Session {
   /** Earlier states that go into the history with the next save. */
   private readonly toKeep: PageFile[] = [];
   private closed = false;
+  /** Pages that have to be saved before this one. */
+  private readonly first = new Set<Session>();
   private readonly saver = createSaver({
     write: () => this.write(),
     onState: (state) => {
@@ -82,21 +91,34 @@ export class Session {
     return this.path.split("/").at(-1)!.replace(/\.folio$/, "");
   }
 
-  /** The shapes for a canvas that opens now. */
+  get id(): string {
+    return this.page.folio.id;
+  }
+
+  /** The shapes for a canvas that opens now. Deleted ones stay in `page`. */
   shapes() {
-    const elements = restoreElements(this.page.elements, null);
+    const elements = read(this.everything().filter((element) => !element.isDeleted));
     this.seen = fingerprint(elements, this.page.appState.viewBackgroundColor);
     return elements;
   }
 
-  attach(canvas: ExcalidrawImperativeAPI) {
+  /** Every shape, the deleted ones too. */
+  everything() {
+    return this.page.elements;
+  }
+
+  loadImages(have: BinaryFiles) {
+    return this.images.load(this.path, this.page.elements, have);
+  }
+
+  attach(canvas: Canvas) {
     this.canvas = canvas;
-    sessions.set(this.docId, this); // it may just have finished saving and left
+    sessions.set(this.id, this); // it may just have finished saving and left
     announce();
   }
 
   /** The canvas closes. What isn't saved yet still will be. */
-  detach(canvas: ExcalidrawImperativeAPI) {
+  detach(canvas: Canvas) {
     if (this.canvas === canvas) this.canvas = null;
     void this.flush().then(
       () => this.finish(),
@@ -105,8 +127,8 @@ export class Session {
   }
 
   private finish() {
-    if (!this.canvas && this.saver.idle && sessions.get(this.docId) === this) {
-      sessions.delete(this.docId);
+    if (!this.canvas && this.saver.idle && sessions.get(this.id) === this) {
+      sessions.delete(this.id);
       announce();
     }
   }
@@ -122,16 +144,34 @@ export class Session {
     this.saver.changed(this.page);
   }
 
+  /** The vault changed the page's details, such as its position. */
+  headChanged({ head, rev }: PageChange) {
+    this.page = { ...this.page, folio: mergeHeads(this.page.folio, head) };
+    this.rev = rev;
+  }
+
   /** Saves now. Rejects if that doesn't work. */
   flush(): Promise<void> {
     return this.saver.flush();
+  }
+
+  /**
+   * Saves the other page first the next time. When a shape moves to another
+   * page, it's on both for a moment, and never on none.
+   */
+  saveAfter(other: Session) {
+    if (!other.waitsFor(this)) this.first.add(other);
+  }
+
+  private waitsFor(other: Session): boolean {
+    return other === this || [...this.first].some((session) => session.waitsFor(other));
   }
 
   /** Forgets everything about it, for a document that was deleted. */
   drop() {
     this.closed = true;
     this.saver.stop();
-    sessions.delete(this.docId);
+    sessions.delete(this.id);
     announce();
   }
 
@@ -148,6 +188,10 @@ export class Session {
   }
 
   private async writeHere() {
+    for (const other of this.first) {
+      await other.flush();
+      this.first.delete(other);
+    }
     if (this.toKeep.length) {
       const kept = this.toKeep.splice(0);
       for (const page of kept) await vault.keepVersion(page).catch(() => {}); // a safety net, not worth failing for
@@ -170,7 +214,7 @@ export class Session {
 
   /** Looks whether another program changed the file, and combines its version with this one. */
   async check(): Promise<void> {
-    const changed = await vault.readPageIfChanged(this.path, this.page.folio.id, this.rev);
+    const changed = await vault.readPageIfChanged(this.path, this.id, this.rev);
     if (changed && !this.closed) await this.takeOver(changed.page, changed.rev);
   }
 
@@ -183,62 +227,69 @@ export class Session {
   }
 
   private async combine(remote: PageFile): Promise<void> {
-    const files = this.canvas ? await this.images.load(this.path, remote.elements, this.canvas.getFiles()) : [];
+    const files = this.canvas ? await this.images.load(this.path, remote.elements, this.canvas.files()) : [];
     // Read the canvas only now: it may have changed while the images were loading.
     const { canvas } = this;
-    const local = canvas ? keepDeleted(this.page.elements, canvas.getSceneElementsIncludingDeleted()) : this.page.elements;
-    const elements = reconcileElements(
+    const local = canvas ? keepDeleted(this.page.elements, canvas.elements()) : this.page.elements;
+    const both = reconcileElements(
       local as Parameters<typeof reconcileElements>[0],
-      restoreElements(remote.elements, null) as unknown as Remote,
-      canvas?.getAppState() ?? ({} as AppState),
+      read(remote.elements) as unknown as Remote,
+      canvas?.state() ?? ({} as AppState),
     );
+    const elements = canvas?.adopt(both) ?? both;
     const theirs = remote.appState.viewBackgroundColor;
-    const viewBackgroundColor = theirs === this.savedBackground ? (canvas?.getAppState() ?? this.page.appState).viewBackgroundColor : theirs;
+    const viewBackgroundColor = theirs === this.savedBackground ? (canvas?.background() ?? this.page.appState.viewBackgroundColor) : theirs;
     this.savedBackground = theirs;
-    this.page = { ...this.page, folio: mergeHeads(this.page.folio, remote.folio), elements, appState: { viewBackgroundColor } };
+    this.page = { ...this.page, folio: mergeHeads(this.page.folio, remote.folio), elements: keepDeleted(both, elements), appState: { viewBackgroundColor } };
     if (!canvas) return;
-    this.seen = fingerprint(elements, viewBackgroundColor);
     canvas.addFiles(files);
-    canvas.updateScene({ elements, appState: { viewBackgroundColor }, captureUpdate: CaptureUpdateAction.NEVER });
+    this.seen = fingerprint(elements, viewBackgroundColor);
+    canvas.show(elements, viewBackgroundColor, false);
   }
 
   /** Brings an earlier version back. What's here now goes into the history first, so this can be undone there too. */
   async restore(version: PageFile): Promise<void> {
-    if (!this.canvas) return;
+    const { canvas } = this;
+    if (!canvas) return;
     await this.flush();
     await vault.keepVersion(this.page);
-    const files = await this.images.load(this.path, version.elements, this.canvas.getFiles());
-    this.canvas.addFiles(files);
-    this.canvas.updateScene({
-      elements: restoreVersion(this.canvas.getSceneElementsIncludingDeleted(), restoreElements(version.elements, null)),
-      appState: { viewBackgroundColor: version.appState.viewBackgroundColor },
-      captureUpdate: CaptureUpdateAction.IMMEDIATELY,
-    });
+    canvas.addFiles(await this.images.load(this.path, version.elements, canvas.files()));
+    const now = keepDeleted(this.page.elements, canvas.elements());
+    const elements = canvas.adopt(restoreVersion(now, read(version.elements)));
+    const { viewBackgroundColor } = version.appState;
+    canvas.show(elements, viewBackgroundColor, true);
+    this.changed(elements, viewBackgroundColor, canvas.files());
     await this.flush();
   }
 }
 
-/** Opens a document, or continues with it if its last changes aren't saved yet. */
-export async function openSession(path: string): Promise<{ session: Session; recovered: boolean; skipped: string[] }> {
-  const { document, pages, skipped } = await vault.open(path);
-  if (!pages[0]) throw new Error("It has no pages");
-  const { page, rev, recovered } = await vault.readPage(path, pages[0].id);
-  let session = sessions.get(document.id);
+/** Reads a page, or continues with it if its last changes aren't saved yet. */
+export async function openPage(path: string, docId: string, pageId: string): Promise<{ session: Session; recovered: boolean }> {
+  const { page, rev, recovered } = await vault.readPage(path, pageId);
+  let session = sessions.get(pageId);
   if (session) {
     session.path = path;
     await session.takeOver(page, rev);
   } else {
-    session = new Session(document.id, path, page, rev);
-    sessions.set(document.id, session);
+    session = new Session(docId, path, page, rev);
+    sessions.set(pageId, session);
     announce();
   }
-  return { session, recovered, skipped };
+  return { session, recovered };
 }
 
 const isIn = (path: string, folder: string) => path === folder || path.startsWith(`${folder}/`);
 
+const beforeSaving = new Set<() => void>();
+/** For an editor that hands changes to its sessions with a delay: does that before everything is saved. */
+export const onSaveAll = (handOver: () => void) => {
+  beforeSaving.add(handOver);
+  return () => void beforeSaving.delete(handOver);
+};
+
 /** Saves everything, or what's in this document or folder. Rejects if something can't be saved. */
 export async function saveAll(within?: string): Promise<void> {
+  for (const handOver of beforeSaving) handOver();
   const results = await Promise.allSettled([...sessions.values()].filter(({ path }) => within === undefined || isIn(path, within)).map((session) => session.flush()));
   const failed = results.find((result) => result.status === "rejected");
   if (failed) throw failed.reason;

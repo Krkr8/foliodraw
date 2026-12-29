@@ -16,8 +16,8 @@ export class ErrorBoundary extends Component<{ children: ReactNode; fallback: Re
 export const BrokenBoard = () => (
   <div className="screen" data-screen="broken">
     <div>
-      <h1>This whiteboard can't be opened</h1>
-      <p>Its file is missing or damaged. Nothing was changed.</p>
+      <h1>This file can't be opened</h1>
+      <p>It's missing or damaged. Nothing was changed.</p>
     </div>
   </div>
 );

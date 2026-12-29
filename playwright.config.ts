@@ -1,5 +1,5 @@
 import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
 import { defineConfig } from "@playwright/test";
 
@@ -12,6 +12,7 @@ export default defineConfig({
   timeout: 30_000,
   // Every test starts its own app, so tests don't share anything.
   fullyParallel: true,
-  workers: process.env.WORKERS ? Number(process.env.WORKERS) : 4,
+  // Half the processor: more only makes the tests wait for each other.
+  workers: process.env.WORKERS ? Number(process.env.WORKERS) : Math.max(2, Math.min(6, availableParallelism() >> 1)),
   reporter: "list",
 });

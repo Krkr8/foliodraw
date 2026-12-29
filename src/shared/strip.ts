@@ -34,7 +34,7 @@ export function slotAt(slots: readonly Slot[], y: number): Slot {
 }
 
 /** Hides the tiny errors of adding and subtracting, so saving again and again never moves a shape. */
-const clean = (value: number) => Math.round(value * 1e6) / 1e6;
+const clean = (value: number) => Math.round(value * 1e6) / 1e6 + 0; // + 0 turns -0 into 0
 
 /** Copies shapes between a page, where 0, 0 is its corner, and the canvas. */
 export function shift<T extends ExcalidrawElement>(elements: readonly T[], slot: Slot, to: "strip" | "page"): T[] {

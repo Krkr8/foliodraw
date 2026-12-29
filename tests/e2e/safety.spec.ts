@@ -177,6 +177,24 @@ test("a change from outside just before autosave isn't overwritten", async () =>
   await close();
 });
 
+test("a shape that was brought back stays when another program saves the file", async () => {
+  const { vault, page, close } = await withTwo();
+  await drawRectangle(page, 500, 300);
+  await drawRectangle(page, 800, 300);
+  await expect.poll(() => saved(vault, "Test")).toHaveLength(2);
+  // Deleted on disk, in front of another shape; then changed here, before anything is saved.
+  const file = JSON.parse(await readFile(await pageFile(vault, "Test"), "utf8"));
+  const [first, second] = file.elements;
+  await page.evaluate((id) => {
+    const api = window.__excalidraw;
+    api.updateScene({ elements: api.getSceneElementsIncludingDeleted().map((e) => (e.id === id ? { ...e, x: 30, version: e.version + 2, versionNonce: 2 ** 31 - 1 } : e)) as never });
+  }, first.id);
+  await writeFile(await pageFile(vault, "Test"), JSON.stringify({ ...file, elements: [second, { ...first, isDeleted: true, version: first.version + 1 }, { ...second, id: "theirs", type: "ellipse", index: null }] }));
+  await expect.poll(async () => (await shapes(page)).sort()).toEqual(["ellipse", "rectangle", "rectangle"]);
+  await close();
+  expect((await saved(vault, "Test")).sort()).toEqual(["ellipse", "rectangle", "rectangle"]);
+});
+
 test("a malformed whiteboard doesn't take the app down", async () => {
   const { vault, userData, page, close } = await withTwo();
   await close();
@@ -186,7 +204,7 @@ test("a malformed whiteboard doesn't take the app down", async () => {
   await rm(join(vault, ".foliodraw/history"), { recursive: true, force: true });
   await writeFile(file, JSON.stringify({ ...good, elements: [null] }));
   const second = await launchApp({ userData, screen: "broken" });
-  await expect(second.page.getByText("This whiteboard can't be opened")).toBeVisible();
+  await expect(second.page.getByText("This file can't be opened")).toBeVisible();
   await item(second.page, "Other").click();
   await second.page.waitForFunction(() => window.__excalidraw);
   await drawRectangle(second.page);

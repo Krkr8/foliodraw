@@ -146,7 +146,7 @@ test("tells when saving fails, and asks before quitting without it", async () =>
   await closed;
 });
 
-test("scrolls smoothly over 1,000 strokes", async () => {
+test("scrolls smoothly over 1,000 strokes", { tag: "@speed" }, async () => {
   test.skip(process.platform !== "linux" || hostname() !== "Potato", "measured on the maintainer's laptop only");
   const { page, close } = await launchApp();
   await drawRectangle(page);

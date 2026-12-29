@@ -136,7 +136,7 @@ test("the eraser's size and whole strokes are settings", async () => {
   await close();
 });
 
-test("erasing stays smooth with 1,000 strokes", async () => {
+test("erasing stays smooth with 1,000 strokes", { tag: "@speed" }, async () => {
   test.skip(process.platform !== "linux" || hostname() !== "Potato", "measured on the maintainer's laptop only");
   const { page, close } = await launchApp();
   await page.evaluate(() => {

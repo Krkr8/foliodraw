@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { TreeNode } from "../shared/types";
 import { SaveProblems } from "./editor/SaveProblems";
 import { dropSessions, followSessions, pathsById, relocateSessions, saveAll } from "./editor/sessions";
-import { Whiteboard } from "./editor/Whiteboard";
+import { Editor } from "./editor/Editor";
 import { SettingsDialog } from "./settings/SettingsDialog";
 import { Sidebar } from "./sidebar/Sidebar";
 import { UpdateBanner } from "./update/UpdateBanner";
@@ -129,7 +129,7 @@ function Workspace() {
       />
       {opened.path ? (
         <main className="editor">
-          <Whiteboard key={opened.key} path={opened.path} />
+          <Editor key={opened.key} path={opened.path} />
         </main>
       ) : (
         <main className="screen" data-screen="empty">
