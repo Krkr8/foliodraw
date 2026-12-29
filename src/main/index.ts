@@ -5,6 +5,7 @@ import { APP_ORIGIN, registerAppScheme, serveApp } from "./appProtocol";
 import { registerIpc } from "./ipc";
 import { SettingsStore } from "./settings";
 import { Updater } from "./update/updater";
+import { VaultHolder } from "./vault/holder";
 import { loadWindowState, saveWindowState } from "./windowState";
 
 if (process.env.FOLIODRAW_USER_DATA) app.setPath("userData", process.env.FOLIODRAW_USER_DATA);
@@ -67,7 +68,7 @@ if (!app.requestSingleInstanceLock()) {
       () => settings.get().checkForUpdates,
       (status) => window?.webContents.send("update:changed", status),
     );
-    registerIpc({ updater });
+    registerIpc({ settings, updater, vaults: new VaultHolder(settings) });
     createWindow();
     updater.start();
     // Lets tool/test-update.mjs see which version came back after an update.

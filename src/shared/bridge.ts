@@ -1,3 +1,5 @@
+import type { Settings } from "./settings";
+import type { Asset, OpenDocument, PageFile, TreeNode } from "./types";
 import type { UpdateStatus } from "./update";
 
 /** Stops listening. */
@@ -8,6 +10,31 @@ export interface FolioBridge {
   /** True only in the end-to-end tests. */
   isTest: boolean;
   version(): Promise<string>;
+  settings: {
+    get(): Promise<Settings>;
+    set(changes: Partial<Settings>): Promise<Settings>;
+  };
+  /** The user's folder of documents. Paths are relative to it and use `/`. */
+  vault: {
+    /** The folder in use, or null before one is chosen. */
+    root(): Promise<string | null>;
+    /** A good place for a first vault. */
+    suggested(): Promise<string>;
+    /** Asks for a folder; null if the user changes their mind. */
+    pick(): Promise<string | null>;
+    /** Uses this folder from now on, and creates it if needed. */
+    use(folder: string): Promise<void>;
+    tree(): Promise<TreeNode[]>;
+    createFolder(parent: string, name: string): Promise<string>;
+    createDocument(parent: string, name: string): Promise<string>;
+    open(path: string): Promise<OpenDocument>;
+    writePage(docPath: string, page: PageFile): Promise<void>;
+    addAsset(docPath: string, fileId: string, mime: string, bytes: Uint8Array): Promise<void>;
+    readAsset(docPath: string, fileId: string): Promise<Asset>;
+    rename(path: string, name: string): Promise<string>;
+    move(path: string, folder: string): Promise<string>;
+    trash(path: string): Promise<void>;
+  };
   update: {
     get(): Promise<UpdateStatus>;
     check(): Promise<UpdateStatus>;

@@ -3,8 +3,12 @@ import type { FolioBridge } from "../shared/bridge";
 
 const ask =
   (channel: string) =>
-  (...args: unknown[]) =>
-    ipcRenderer.invoke(channel, ...args);
+  async (...args: unknown[]) => {
+    const { value, error } = await ipcRenderer.invoke(channel, ...args);
+    // Electron would wrap the message in its own text; this keeps it readable.
+    if (error !== undefined) throw new Error(error);
+    return value;
+  };
 
 const listen =
   <T>(channel: string) =>
@@ -17,6 +21,26 @@ const listen =
 const bridge: FolioBridge = {
   isTest: process.env.FOLIODRAW_TEST === "1",
   version: ask("version"),
+  settings: {
+    get: ask("settings:get"),
+    set: ask("settings:set"),
+  },
+  vault: {
+    root: ask("vault:root"),
+    suggested: ask("vault:suggested"),
+    pick: ask("vault:pick"),
+    use: ask("vault:use"),
+    tree: ask("vault:tree"),
+    createFolder: ask("vault:createFolder"),
+    createDocument: ask("vault:createDocument"),
+    open: ask("vault:open"),
+    writePage: ask("vault:writePage"),
+    addAsset: ask("vault:addAsset"),
+    readAsset: ask("vault:readAsset"),
+    rename: ask("vault:rename"),
+    move: ask("vault:move"),
+    trash: ask("vault:trash"),
+  },
   update: {
     get: ask("update:get"),
     check: ask("update:check"),
