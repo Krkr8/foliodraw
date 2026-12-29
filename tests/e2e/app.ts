@@ -19,18 +19,28 @@ export interface LaunchedApp {
 /** A folder that is deleted when all tests are done, passed or not. */
 export const tempDir = () => mkdtemp(join(process.env.FOLIODRAW_TEST_TMP!, "data-"));
 
+export async function createNotebook(vault: Vault, name: string, pages: number): Promise<string> {
+  const path = await vault.createDocument("", name, "notebook");
+  const [first] = (await vault.open(path)).pages;
+  for (let i = 1; i < pages; i++) await vault.addPage(path, first!.id);
+  return path;
+}
+
 /**
  * Starts the built app with its own data folder and waits until it can be used.
- * `screen` waits for that screen instead of a whiteboard. Without `userData`, it opens a new vault with one whiteboard, "Test".
+ * `screen` waits for that screen instead of a whiteboard. Without `userData`, it opens a new vault with one whiteboard, "Test",
+ * or a notebook with that many pages.
  */
 export async function launchApp(
-  opts: { userData?: string; vault?: string; document?: string | null; env?: Record<string, string>; screen?: "broken" } = {},
+  opts: { userData?: string; vault?: string; document?: string | null; notebook?: number; env?: Record<string, string>; screen?: "broken" } = {},
 ): Promise<LaunchedApp> {
   const userData = opts.userData ?? (await tempDir());
   if (!opts.userData) {
     const vault = opts.vault ?? (await tempDir());
     const recent: string[] = [];
-    if (opts.document !== null) recent.push(await new Vault(vault, "test-device").createDocument("", opts.document ?? "Test"));
+    const files = new Vault(vault, "test-device");
+    if (opts.notebook) recent.push(await createNotebook(files, "Test", opts.notebook));
+    else if (opts.document !== null) recent.push(await files.createDocument("", opts.document ?? "Test"));
     await writeFile(join(userData, "settings.json"), JSON.stringify({ vault, recent }));
   }
   const app = await _electron.launch({

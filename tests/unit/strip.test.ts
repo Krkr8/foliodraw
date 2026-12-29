@@ -23,7 +23,7 @@ it("finds the nearest page", () => {
 });
 
 it("shifts to the strip and back without changing anything", () => {
-  const shapes = Array.from({ length: 1000 }, (_, i) => shape(`${i}`, Math.round(Math.random() * 9000 - 2000) / 10, Math.round(Math.random() * 12000) / 10, { version: i }));
+  const shapes = Array.from({ length: 1000 }, (_, i) => shape(`${i}`, Math.round(Math.random() * 9000 - 2000) / 10 + 0, Math.round(Math.random() * 12000) / 10, { version: i }));
   for (const slot of slots) {
     const there = shift(shapes, slot, "strip");
     expect(there[0]).toMatchObject({ x: shapes[0]!.x + slot.x, y: shapes[0]!.y + slot.y, version: 0 });

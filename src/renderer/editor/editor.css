@@ -37,3 +37,7 @@
 .board {
   height: 100%;
 }
+/* A notebook's empty page is no reason to look for its content elsewhere. */
+.notebook .scroll-back-to-content {
+  display: none;
+}

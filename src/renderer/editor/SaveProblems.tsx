@@ -1,12 +1,14 @@
 import { useSyncExternalStore } from "react";
-import { currentSessions, watchSessions } from "./sessions";
+import { currentSessions, watchSessions, type Session } from "./sessions";
 import "./editor.css";
 
 /** Says which documents have changes that couldn't be saved, also after another one was opened. */
 export function SaveProblems() {
   const sessions = useSyncExternalStore(watchSessions, currentSessions);
-  const failed = sessions.filter(({ state }) => state === "failed");
-  const linked = sessions.filter(({ images }) => images.unsavable.size > 0);
+  // A notebook has a session for each page, but one message is enough.
+  const documents = (some: (session: Session) => boolean) => [...new Map(sessions.filter(some).map((session) => [session.docId, session])).values()];
+  const failed = documents(({ state }) => state === "failed");
+  const linked = documents(({ images }) => images.unsavable.size > 0);
   if (!failed.length && !linked.length) return null;
   return (
     <div className="save-problem" role="alert">
