@@ -65,10 +65,21 @@ const alive = (pid) => {
   }
 };
 
+/** The version and process id of a FolioDraw running from this file (Windows). */
+function runningFrom(executable) {
+  const script = `Get-Process FolioDraw -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq '${executable}' } | Sort-Object StartTime | Select-Object -First 1 | ForEach-Object { "$($_.MainModule.FileVersionInfo.ProductVersion) $($_.Id)" }`;
+  const { stdout } = spawnSync("powershell", ["-NoProfile", "-Command", script], { encoding: "utf8" });
+  return stdout.trim() ? stdout.trim().split(" ") : [];
+}
+
 async function update(label, executable, env = {}) {
   const data = mkdtempSync(join(tmpdir(), "foliodraw-update-"));
   writeFileSync(join(data, "settings.json"), JSON.stringify({ vault: join(data, "vault") }));
-  const running = () => (existsSync(join(data, "running.txt")) ? readFileSync(join(data, "running.txt"), "utf8").split(" ") : []);
+  // On Windows the installer starts the new version through Explorer, without
+  // this test's environment, so it can't write into the test's folder.
+  const running = windows
+    ? () => runningFrom(executable)
+    : () => (existsSync(join(data, "running.txt")) ? readFileSync(join(data, "running.txt"), "utf8").split(" ") : []);
   try {
     const app = await _electron.launch({
       executablePath: executable,
@@ -77,8 +88,8 @@ async function update(label, executable, env = {}) {
     const page = await app.firstWindow();
     await page.getByRole("button", { name: "Update and restart" }).click({ timeout: 30_000 });
     let problem = "";
-    page.getByText("couldn't be installed").textContent({ timeout: 90_000 }).then((text) => (problem = text), () => {});
-    const deadline = Date.now() + 90_000;
+    page.getByText("couldn't be installed").textContent({ timeout: 240_000 }).then((text) => (problem = text), () => {});
+    const deadline = Date.now() + (windows ? 240_000 : 90_000); // virus scanners take their time with new programs
     while (Date.now() < deadline) {
       const [version, pid] = running();
       if (version === NEW && alive(Number(pid))) {
@@ -94,6 +105,7 @@ async function update(label, executable, env = {}) {
   } finally {
     const [, pid] = running();
     if (pid && alive(Number(pid))) process.kill(Number(pid));
+    if (windows) spawnSync("taskkill", ["/F", "/IM", "FolioDraw.exe"], { stdio: "ignore" });
     await new Promise((done) => setTimeout(done, 500));
     rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
@@ -103,11 +115,15 @@ try {
   if (windows) {
     const installed = join(process.env.LOCALAPPDATA ?? join(homedir(), "AppData/Local"), "Programs", "foliodraw");
     if (existsSync(installed)) throw new Error("FolioDraw is already installed here; this test would replace it.");
+    // The updated copy starts with the real data folder; leave no trace of it.
+    const realData = join(process.env.APPDATA, "foliodraw");
+    if (existsSync(realData)) throw new Error(`${realData} exists; this test would use it.`);
     sh(join(work, OLD, `FolioDraw-${OLD}-x64-setup.exe`), ["/S"]);
     try {
       await update("Windows installer", join(installed, "FolioDraw.exe"));
     } finally {
       sh(join(installed, "Uninstall FolioDraw.exe"), ["/S"]);
+      rmSync(realData, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
     }
   } else {
     const home = mkdtempSync(join(tmpdir(), "foliodraw-home-"));
