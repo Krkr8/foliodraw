@@ -1,16 +1,27 @@
 import { randomBytes } from "node:crypto";
-import { open, rename, rm } from "node:fs/promises";
+import { renameSync } from "node:fs";
+import { open, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 
 const RETRY_FOR_MS = 1000;
 
-/** On Windows a virus scanner may hold a file for a moment. */
-export async function renameWithRetry(from: string, to: string): Promise<void> {
+/** Something else changed the file since it was read. */
+export class FileChanged extends Error {
+  override name = "FileChanged";
+}
+
+/**
+ * On Windows a virus scanner or another program may hold a file for a moment.
+ * `mayReplace` is asked right before every attempt.
+ */
+export async function renameWithRetry(from: string, to: string, mayReplace: () => boolean = () => true): Promise<void> {
   const deadline = Date.now() + RETRY_FOR_MS;
   for (;;) {
     try {
-      return await rename(from, to);
+      // Without waiting in between, so there's next to no time for another program.
+      if (!mayReplace()) throw new FileChanged();
+      return renameSync(from, to);
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code ?? "";
       const busy = process.platform === "win32" && ["EPERM", "EBUSY", "EACCES"].includes(code);
@@ -33,8 +44,11 @@ async function flushFolder(path: string): Promise<void> {
   }
 }
 
-/** Replaces a file completely or not at all, even if the power goes out. */
-export async function writeAtomic(path: string, data: string | Uint8Array): Promise<void> {
+/**
+ * Replaces a file completely or not at all, even if the power goes out.
+ * Throws `FileChanged` if `mayReplace` says no in the last moment.
+ */
+export async function writeAtomic(path: string, data: string | Uint8Array, mayReplace?: () => boolean): Promise<void> {
   // Not made from the file's own name, which may already be as long as names can be.
   const temp = join(dirname(path), `.${randomBytes(8).toString("hex")}.tmp`);
   try {
@@ -45,7 +59,7 @@ export async function writeAtomic(path: string, data: string | Uint8Array): Prom
     } finally {
       await file.close();
     }
-    await renameWithRetry(temp, path);
+    await renameWithRetry(temp, path, mayReplace);
     await flushFolder(dirname(path));
   } catch (error) {
     await rm(temp, { force: true });

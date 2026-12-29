@@ -19,6 +19,24 @@ const add = (page: Page, id: string) =>
     api.updateScene({ elements: [...api.getSceneElementsIncludingDeleted(), { ...base, id }] as never });
   }, id);
 
+/**
+ * What a careful program does: tries again while Windows says the file is in
+ * use, but not over content it hasn't seen.
+ */
+function replace(from: string, to: string, expected: string): boolean {
+  for (let tries = 0; tries < 200; tries++) {
+    if (readFileSync(to, "utf8") !== expected) return false;
+    try {
+      renameSync(from, to);
+      return true;
+    } catch (error) {
+      if (!["EPERM", "EBUSY", "EACCES"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+    }
+  }
+  return false;
+}
+
 for (const seed of (process.env.SEEDS ?? "1,2").split(",").map(Number))
   test(`nothing is lost in a hurry (${seed})`, async () => {
     test.setTimeout(60_000);
@@ -69,10 +87,11 @@ for (const seed of (process.env.SEEDS ?? "1,2").split(",").map(Number))
         const document = pick(documents);
         const id = `outside-${step}`;
         const file = pageFile(document.name);
-        const content = JSON.parse(readFileSync(file, "utf8"));
+        const readBefore = readFileSync(file, "utf8");
+        const content = JSON.parse(readBefore);
         content.elements.push({ id, type: "ellipse", x: 0, y: 0, width: 10, height: 10, version: 1, versionNonce: 1, isDeleted: false });
         writeFileSync(`${vault}/.incoming`, JSON.stringify(content));
-        renameSync(`${vault}/.incoming`, file);
+        if (!replace(`${vault}/.incoming`, file, readBefore)) continue;
         document.shapes.push(id);
         log.push(`${document.name} +${id}`);
       } else if (process.platform !== "win32") {

@@ -47,6 +47,20 @@ describe("changes by other programs", () => {
     expect(JSON.parse(await readFile(file, "utf8")).elements).toHaveLength(3);
   });
 
+  it("notices one that arrives while it's saving", async () => {
+    const { revs } = await vault.open(path);
+    const inner = vault as unknown as { changedSince(...args: unknown[]): Promise<unknown> };
+    const check = inner.changedSince.bind(vault);
+    vi.spyOn(inner, "changedSince").mockImplementationOnce(async (...args) => {
+      const result = await check(...args);
+      await writeFile(file, JSON.stringify(withShapes("theirs"))); // after the check, before the new file is in place
+      return result;
+    });
+    expect(await vault.writePage(path, withShapes("mine"), revs[page.folio.id])).toMatchObject({ conflict: withShapes("theirs") });
+    expect(JSON.parse(await readFile(file, "utf8"))).toEqual(withShapes("theirs"));
+    expect((await readdir(pagesFolder())).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+  });
+
   it("puts a half-written file aside instead of losing it", async () => {
     const { revs } = await vault.open(path);
     await writeFile(file, '{"type":');

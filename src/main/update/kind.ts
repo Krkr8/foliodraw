@@ -1,4 +1,4 @@
-import { dirname, sep } from "node:path";
+import { dirname } from "node:path/posix";
 import type { InstallKind } from "../../shared/update";
 
 /** How this copy was installed on Linux, and whether it can replace itself. */
@@ -18,6 +18,6 @@ export function linuxKind({
   if (installKind === "tar") return writable(dirname(folder)) ? "tar" : "manual";
   // Programs started from another AppImage, a terminal for example, inherit its variables.
   const { APPIMAGE, APPDIR } = env;
-  if (APPIMAGE && APPDIR && execPath.startsWith(APPDIR + sep)) return writable(dirname(APPIMAGE)) && writable(APPIMAGE) ? "appimage" : "manual";
+  if (APPIMAGE && APPDIR && execPath.startsWith(`${APPDIR}/`)) return writable(dirname(APPIMAGE)) && writable(APPIMAGE) ? "appimage" : "manual";
   return "manual";
 }

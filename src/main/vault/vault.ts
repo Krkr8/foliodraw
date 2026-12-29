@@ -1,11 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
-import type { Dirent } from "node:fs";
+import { readFileSync, type Dirent } from "node:fs";
 import { copyFile, mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { DamagedPage, parsePage } from "../../shared/checkPage";
 import type { Asset, DocumentFile, LoadedPage, OpenDocument, PageFile, SaveResult, TreeNode, Version } from "../../shared/types";
-import { renameWithRetry, writeAtomic } from "./atomicWrite";
+import { FileChanged, renameWithRetry, writeAtomic } from "./atomicWrite";
 import { History } from "./history";
 import { checkId, isId } from "./ids";
 import { BadName, checkName, DOCUMENT_ENDING, nameKey } from "./names";
@@ -39,6 +39,18 @@ const parentOf = (path: string) => (path.includes("/") ? path.slice(0, path.last
 const inside = (folder: string, name: string) => (folder ? `${folder}/${name}` : name);
 
 const digest = (text: string) => createHash("sha256").update(text).digest("base64");
+
+type Found = { conflict: PageFile; rev: string } | { replaces: string | null };
+
+/** Reads without waiting for anything else in between; null if there's no file. */
+function digestNow(file: string): string | null {
+  try {
+    return digest(readFileSync(file, "utf8"));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+}
 
 /** By position, then by id, so every device shows the same order. */
 function byPosition(a: PageFile, b: PageFile): number {
@@ -190,37 +202,51 @@ export class Vault {
   async writePage(docPath: string, page: PageFile, rev?: string): Promise<SaveResult> {
     const path = `${docPath}/pages/${checkId(page.folio.id)}.json`;
     if ((await this.readDocument(docPath)).id !== page.folio.docId) throw new Error("That page belongs to another document");
-    if (rev !== undefined) {
-      const conflict = await this.changedSince(docPath, page.folio.id, rev);
-      if (conflict) return conflict;
-    }
+    const file = this.locate(path);
     const text = JSON.stringify(page);
-    this.written.set(path, digest(text));
-    await writeAtomic(this.locate(path), text);
+    for (let tries = 1; ; tries++) {
+      let mayReplace: (() => boolean) | undefined;
+      if (rev !== undefined) {
+        const found = await this.changedSince(docPath, page.folio.id, rev);
+        if ("conflict" in found) return found;
+        // Again right before the new file takes its place: writing it takes a moment.
+        mayReplace = () => digestNow(file) === found.replaces;
+      }
+      this.written.set(path, digest(text));
+      try {
+        await writeAtomic(file, text, mayReplace);
+        break;
+      } catch (error) {
+        if (!(error instanceof FileChanged) || tries === 5) throw error;
+      }
+    }
     await this.remember(() => this.history.recordNowAndThen(page));
     return { rev: digest(text) };
   }
 
-  private async changedSince(docPath: string, pageId: string, rev: string): Promise<{ conflict: PageFile; rev: string } | null> {
+  /** What another program put there since `rev`, or else what may be replaced: a digest, or null for no file. */
+  private async changedSince(docPath: string, pageId: string, rev: string): Promise<Found> {
     const file = this.locate(`${docPath}/pages/${pageId}.json`);
-    const read = async () => {
+    const read = async (): Promise<Found> => {
       const text = await readFile(file, "utf8").catch((error) => {
         if (error.code === "ENOENT") return null; // deleted: saving brings it back
         throw error;
       });
-      return text === null || digest(text) === rev ? null : { conflict: parsePage(text), rev: digest(text) };
+      if (text === null) return { replaces: null };
+      return digest(text) === rev ? { replaces: rev } : { conflict: parsePage(text), rev: digest(text) };
     };
-    const found = await read().catch(async (error) => {
+    const found = await read().catch(async (error): Promise<Found> => {
       if (!(error instanceof DamagedPage)) throw error;
       await wait(300); // perhaps only half-written so far
-      return read().catch(async (error) => {
+      return read().catch(async (error): Promise<Found> => {
         if (!(error instanceof DamagedPage)) throw error;
-        await copyFile(file, this.asideName(file));
-        return null;
+        const aside = this.asideName(file);
+        await copyFile(file, aside);
+        return { replaces: digest(await readFile(aside, "utf8")) };
       });
     });
     // Combining keeps one version of each shape, so the other program's stays here in full.
-    if (found) await this.remember(() => this.history.record(found.conflict));
+    if ("conflict" in found) await this.remember(() => this.history.record(found.conflict));
     return found;
   }
 
