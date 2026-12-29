@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.0
+
+Write on PDFs. Sync through your own Google Drive comes next.
+
+- **Import PDFs** with the new button in the sidebar, or drop them on the window. Write on them with everything you have in a notebook. Scans and books with hundreds of pages open right away and stay smooth. The original file is never changed.
+- **Pages in between.** Add your own pages between those of a PDF, move and delete them, or put a whole PDF into a notebook with **Insert PDF…** in the page menu.
+- **Sticky notes** in five colors, on every page and whiteboard.
+- **Export the PDF with your writing on it.** Text can still be searched, and links, chapters and forms go on working.
+- PDFs in Arabic, Chinese or Japanese show correctly without internet, also when their fonts aren't in the file.
+
+PDFs that ask for a password can't be imported. Save a copy without one in another app first.
+
+If several computers use the same folder, update FolioDraw on all of them: 0.2 doesn't show PDF pages.
+
 ## 0.2.1
 
 - **Fixed:** the first time FolioDraw started, its browser engine downloaded a spelling dictionary from a Google server (on Linux, and possibly on Windows PCs without English spell checking), although FolioDraw doesn't check spelling. Nothing you wrote was sent. Now FolioDraw contacts only GitHub, to look for updates, and you can turn that off.
