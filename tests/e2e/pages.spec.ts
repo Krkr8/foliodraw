@@ -227,3 +227,78 @@ test("messages don't cover the page bar in a small window", async () => {
   await at(page, "2 / 2");
   await close();
 });
+
+/** Where the writing is: [page, its middle on that page] for everything on disk. */
+const places = async (vault: string) =>
+  (await pagesOnDisk(vault)).flatMap((page, i) => live(page).map(({ x, y, width, height }) => [i + 1, Math.round((x + width / 2) / 10) * 10, Math.round((y + height / 2) / 10) * 10]));
+
+test("undo after pages moved puts writing back on its own page", async () => {
+  const vault = await tempDir();
+  const { page, close } = await launchApp({ vault, notebook: 3 });
+  await goTo(page, 2);
+  await stroke(page, 2, [200, 300], [400, 300]);
+  await expect.poll(() => places(vault)).toEqual([[2, 300, 300]]);
+  await menu(page, "Add page before");
+  await at(page, "2 / 4");
+  await page.waitForTimeout(400); // it scrolls to the new page
+  await goTo(page, 3);
+  const shape = await onScreen(page, 3, 300, 300);
+
+  await page.keyboard.press("v");
+  await page.mouse.click(shape.x, shape.y);
+  await page.keyboard.press("Delete");
+  await expect.poll(() => places(vault)).toEqual([]);
+  await page.keyboard.press("Control+z");
+  await expect.poll(() => places(vault)).toEqual([[3, 300, 300]]);
+
+  await page.mouse.move(shape.x, shape.y);
+  await page.mouse.down();
+  await page.mouse.move(shape.x, shape.y + 100, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(() => places(vault)).toEqual([[3, 300, 400]]);
+  await page.keyboard.press("Control+z");
+  await expect.poll(() => places(vault)).toEqual([[3, 300, 300]]);
+  await close();
+  expect(await places(vault)).toEqual([[3, 300, 300]]);
+});
+
+test("pages wait to move until the eraser is lifted, and undo brings the stroke back", async () => {
+  const vault = await tempDir();
+  const { page, close } = await launchApp({ vault, notebook: 2 });
+  await goTo(page, 2);
+  await stroke(page, 2, [200, 300], [500, 300]);
+  await expect.poll(() => places(vault)).toEqual([[2, 350, 300]]);
+  await page.keyboard.press("e");
+  const [from, to] = [await onScreen(page, 2, 350, 260), await onScreen(page, 2, 350, 340)];
+  await sendPointer(page, "down", from);
+  await sendPointer(page, "move", to);
+  // Another device adds a page in front in the middle of it.
+  await new Vault(vault, "other").addPage("Test.folio", null);
+  await page.waitForTimeout(700);
+  await sendPointer(page, "up", to);
+  await at(page, "3 / 3");
+  await expect.poll(async () => (await places(vault)).length).toBe(2);
+  await page.keyboard.press("Control+z");
+  await page.waitForTimeout(300);
+  await close();
+  // Undo may be gone once pages moved, but nothing lands on another page.
+  const now = await places(vault);
+  expect(now.every(([number, , y]) => number === 3 && y === 300)).toBe(true);
+  expect([1, 2]).toContain(now.length);
+});
+
+test("moving a page keeps what another program just changed on it", async () => {
+  const vault = await tempDir();
+  const { page, close } = await launchApp({ vault, notebook: 2 });
+  await at(page, "1 / 2");
+  await button(page, "Page menu").click();
+  const [first] = await pagesOnDisk(vault);
+  const file = join(vault, "Test.folio/pages", `${first!.folio.id}.json`);
+  const outside = { id: "outside", type: "rectangle", x: 100, y: 500, width: 50, height: 50, version: 1, versionNonce: 1, isDeleted: false };
+  await writeFile(file, JSON.stringify({ ...first, elements: [outside] }));
+  await page.getByRole("menuitem", { name: "Move down", exact: true }).click();
+  await at(page, "2 / 2");
+  await stroke(page, 2, [200, 300], [400, 300]);
+  await close();
+  expect((await pagesOnDisk(vault)).map((page) => live(page).map(({ type }) => type).sort())).toEqual([[], ["freedraw", "rectangle"]]);
+});

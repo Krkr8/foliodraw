@@ -169,18 +169,54 @@ test("brings back an earlier version of the page in view", async () => {
   expect(await onDisk(vault)).toEqual([["freedraw"], ["freedraw"]]);
 });
 
-test("a drawing dropped on a page is added to it", async () => {
-  const { vault, page, close } = await withNotebook(2);
-  await stroke(page, 1, [100, 200], [300, 260]);
-  await page.evaluate(() => {
-    const element = { id: "x", type: "rectangle", x: 9000, y: 9000, width: 80, height: 60, angle: 0, strokeColor: "#1e1e1e", backgroundColor: "transparent", fillStyle: "solid", strokeWidth: 2, strokeStyle: "solid", roughness: 1, opacity: 100, groupIds: [], frameId: null, index: "a0", roundness: null, seed: 1, version: 1, versionNonce: 1, isDeleted: false, boundElements: null, updated: 1, link: null, locked: false };
-    const text = JSON.stringify({ type: "excalidraw", version: 2, source: "x", elements: [element], appState: { viewBackgroundColor: "#ffeeee" }, files: {} });
-    const data = new DataTransfer();
-    data.items.add(new File([text], "a.excalidraw", { type: "application/vnd.excalidraw+json" }));
-    document.querySelector("canvas.interactive")!.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, clientX: 700, clientY: 400, dataTransfer: data }));
+/** Drops a file in the middle of the window. */
+const drop = (page: Page, name: string, type: string, content: string | number[]) =>
+  page.evaluate(
+    ({ name, type, content }) => {
+      const data = new DataTransfer();
+      data.items.add(new File([typeof content === "string" ? content : new Uint8Array(content)], name, { type }));
+      const { left, top, width, height } = document.querySelector("canvas.interactive")!.getBoundingClientRect();
+      document.querySelector("canvas.interactive")!.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, clientX: left + width / 2, clientY: top + height / 2, dataTransfer: data }));
+    },
+    { name, type, content },
+  );
+const drawing = (appState: object) => {
+  const element = { id: "x", type: "rectangle", x: 9000, y: 9000, width: 80, height: 60, angle: 0, strokeColor: "#1e1e1e", backgroundColor: "transparent", fillStyle: "solid", strokeWidth: 2, strokeStyle: "solid", roughness: 1, opacity: 100, groupIds: [], frameId: null, index: "a0", roundness: null, seed: 1, version: 1, versionNonce: 1, isDeleted: false, boundElements: null, updated: 1, link: null, locked: false };
+  return JSON.stringify({ type: "excalidraw", version: 2, source: "x", elements: [element], appState, files: {} });
+};
+const types = async (page: Page) => (await shapes(page)).map(({ type }) => type).sort();
+
+for (const [what, appState] of Object.entries({ "a white background": { viewBackgroundColor: "#ffffff" }, "a transparent background": { viewBackgroundColor: "transparent" }, "no background": {} }))
+  test(`a dropped drawing with ${what} is added to the page, as one step to undo`, async () => {
+    const { vault, page, close } = await withNotebook(3);
+    await stroke(page, 1, [100, 200], [300, 260]);
+    await stroke(page, 1, [100, 300], [300, 360]);
+    await expect.poll(() => onDisk(vault)).toEqual([["freedraw", "freedraw"], [], []]);
+    await drop(page, "a.excalidraw", "application/vnd.excalidraw+json", drawing(appState));
+    await expect.poll(() => types(page)).toEqual(["freedraw", "freedraw", "rectangle"]);
+    expect(await page.evaluate(() => window.__excalidraw.getAppState().viewBackgroundColor)).toBe("transparent");
+    await page.keyboard.press("Control+z");
+    await expect.poll(() => types(page)).toEqual(["freedraw", "freedraw"]);
+    await page.keyboard.press("Control+z");
+    await expect.poll(() => types(page)).toEqual(["freedraw"]);
+    await page.keyboard.press("Control+Shift+z");
+    await page.keyboard.press("Control+Shift+z");
+    await expect.poll(() => types(page)).toEqual(["freedraw", "freedraw", "rectangle"]);
+    await close();
+    expect((await onDisk(vault)).map((types) => types.sort())).toEqual([["freedraw", "freedraw", "rectangle"], [], []]);
   });
-  await expect.poll(async () => (await shapes(page)).map(({ type }) => type).sort()).toEqual(["freedraw", "rectangle"]);
-  expect(await page.evaluate(() => window.__excalidraw.getAppState().viewBackgroundColor)).toBe("transparent");
+
+test("a dropped picture is still a picture, and one that holds a drawing adds the drawing", async () => {
+  const { page, close } = await withNotebook(1);
+  await stroke(page, 1, [100, 200], [300, 260]);
+  const plain = [...Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR42mP8z8DAwMDAxMDAwMDAAAANHQEDasKb6QAAAABJRU5ErkJggg==", "base64")];
+  await drop(page, "a.png", "image/png", plain);
+  await expect.poll(() => types(page)).toEqual(["freedraw", "image"]);
+  const { exported } = { exported: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>' };
+  await drop(page, "b.svg", "image/svg+xml", exported);
+  await expect.poll(() => types(page)).toEqual(["freedraw", "image", "image"]);
+  await drop(page, "broken.excalidraw", "", "{ not a drawing");
+  await page.waitForTimeout(300);
+  expect(await types(page)).toEqual(["freedraw", "image", "image"]);
   await close();
-  expect((await onDisk(vault)).map((types) => types.sort())).toEqual([["freedraw", "rectangle"], []]);
 });

@@ -13,6 +13,13 @@ const random = (seed: number) => () => {
 };
 
 const PAGES = 12;
+/** Which page every shape on the canvas is on, by the ids of both. */
+const pagesOnCanvas = (page: Page) =>
+  page.evaluate(() => {
+    const slots = (window as unknown as { __slots(): { id: string; y: number; height: number }[] }).__slots();
+    const pageAt = (y: number) => slots.reduce((best, slot) => (Math.abs(slot.y + slot.height / 2 - y) < Math.abs(best.y + best.height / 2 - y) ? slot : best)).id;
+    return Object.fromEntries(window.__excalidraw.getSceneElements().map(({ id, y, height }) => [id, pageAt(y + height / 2)]));
+  });
 const liveIds = (page: Page) => page.evaluate(() => window.__excalidraw.getSceneElements().map(({ id }) => id));
 /** Two frames: Excalidraw has drawn the change and told everyone. */
 const settled = (page: Page) => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
@@ -48,6 +55,17 @@ for (const seed of (process.env.SEEDS ?? "1,2,3").split(",").map(Number))
     const { page, close } = await launchApp({ userData });
     const expected = new Set<string>();
     const log: string[] = [];
+    /** Every page a shape was put on by someone. Undo may bring it back to any of them, and to no other. */
+    const allowed = new Map<string, Set<string>>();
+    const allow = async (id: string) => {
+      const on = (await pagesOnCanvas(page))[id];
+      if (on) allowed.set(id, (allowed.get(id) ?? new Set()).add(on));
+    };
+    const checkPages = async () => {
+      for (const [id, on] of Object.entries(await pagesOnCanvas(page))) {
+        if (allowed.has(id)) expect([...allowed.get(id)!], `${id} is on a page nobody put it on\n${log.join("\n")}`).toContain(on);
+      }
+    };
 
     for (let step = 0; step < 90; step++) {
       const action = next();
@@ -55,11 +73,13 @@ for (const seed of (process.env.SEEDS ?? "1,2,3").split(",").map(Number))
       if (action < 0.35 || (action < 0.55 && !mine.length)) {
         await change(page, "add", `mine-${step}`, next() * 4000 - 2000);
         expected.add(`mine-${step}`);
+        await allow(`mine-${step}`);
         log.push(`+mine-${step}`);
       } else if (action < 0.48) {
         const id = pick(mine);
         const by = pick([-2, -1, 1, 2]) * STEP;
         await change(page, "move", id, by);
+        await allow(id);
         log.push(`${id} by ${by / STEP}`);
       } else if (action < 0.55) {
         const id = pick(mine);
@@ -76,6 +96,7 @@ for (const seed of (process.env.SEEDS ?? "1,2,3").split(",").map(Number))
         for (const id of back) expected.add(id);
         for (const id of gone) expected.delete(id);
         log.push(`${key} +${back} -${gone}`);
+        await checkPages();
       } else if (action < 0.84) {
         const to = Math.floor(next() * PAGES);
         await page.evaluate((scrollY) => window.__excalidraw.updateScene({ appState: { scrollY } }), 100 - to * STEP);
@@ -96,6 +117,7 @@ for (const seed of (process.env.SEEDS ?? "1,2,3").split(",").map(Number))
           continue; // Windows: the file is in use
         }
         expected.add(id);
+        allowed.set(id, new Set([content.folio.id]));
         log.push(`outside +${id}`);
       } else if (action < 0.96) {
         // Another device's page order arrives.
@@ -118,5 +140,6 @@ for (const seed of (process.env.SEEDS ?? "1,2,3").split(",").map(Number))
 
     const files = await pagesOnDisk(vault);
     expect(files).toHaveLength(PAGES);
+    for (const file of files) for (const { id } of live(file)) expect([...allowed.get(id)!], `${id} was saved on a page nobody put it on\n${log.join("\n")}`).toContain(file.folio.id);
     expect(files.flatMap((file) => live(file).map(({ id }) => id)).sort(), log.join("\n")).toEqual([...expected].sort());
   });

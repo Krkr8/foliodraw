@@ -190,6 +190,19 @@ describe("loading", () => {
     expect(store.loaded()).not.toContain("p001");
     expect(canvas.elements.length).toBeLessThanOrEqual(8000);
   });
+  it("puts everything back when another drawing replaces the canvas", async () => {
+    start(3, { p000: [shape("a", 10, 10), shape("b", 20, 20)], p001: [shape("c")] });
+    await look(0, 1);
+    for (const drawing of [[], [shape("a", 500, 500), shape("new", 600, 600)]]) {
+      canvas.set(drawing.map((element, i) => ({ ...element, index: `a${i}` }) as never));
+      notify();
+      expect(live("p000")).toEqual(expect.arrayContaining(["a", "b"]));
+      expect(onCanvas("a")).toMatchObject({ x: 10 - 397, y: 10 });
+      expect(live("p001")).toContain("c");
+      expect(canvas.clear).toHaveBeenCalled();
+    }
+    expect([...live("p000"), ...live("p001"), ...live("p002")]).toHaveLength(3 + 2);
+  });
   describe("on a long way", () => {
     const full = () => Object.fromEntries(ids(80).map((id) => [id, Array.from({ length: 1000 }, (_, i) => shape(`${id}-${i}`))]));
     const goOver = async (from: number, to: number) => {

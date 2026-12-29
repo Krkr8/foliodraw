@@ -1,13 +1,14 @@
 import { MainMenu } from "@excalidraw/excalidraw";
 import type { AppState, ExcalidrawImperativeAPI, NormalizedZoomValue } from "@excalidraw/excalidraw/types";
 import { useEffect, useRef, useState } from "react";
-import { layout, slotAt } from "../../shared/strip";
+import { layout, slotAt, type Slot } from "../../shared/strip";
 import type { OpenDocument, PageChange, PageHead } from "../../shared/types";
 import { Board } from "../editor/Board";
 import { onSaveAll, openPage, type Session } from "../editor/sessions";
 import { PaperIcon } from "../icons";
 import { Menu, type MenuEntry } from "../sidebar/Menu";
 import { keepInReach, placeOf, scrollTo, startAt, viewOf, type Look } from "./look";
+import { attachDrop } from "./dropDrawing";
 import { notebookSource } from "./exportNotebook";
 import { NotebookDialog } from "./NotebookDialog";
 import { PageBar } from "./PageBar";
@@ -230,6 +231,7 @@ export function Notebook({ path, opened, onNotice }: Props) {
       },
     });
     board.current = { api, store };
+    if (window.folio.isTest) (window as unknown as { __slots: () => readonly Slot[] }).__slots = () => store.slots;
     const { zoom, ...scroll } = startAt(store.slots, lastPlace(docId), api.getAppState());
     api.updateScene({ appState: { ...scroll, zoom: { value: zoom as NormalizedZoomValue } } });
 
@@ -242,6 +244,11 @@ export function Notebook({ path, opened, onNotice }: Props) {
     const onFocus = () => check();
     const forget = vault.onChange((paths) => paths.some((changed) => changed.startsWith(`${now.current.path}/`)) && check(paths));
     const stop = onSaveAll(store.sync);
+    const stopDrops = attachDrop((elements, files, { clientX, clientY }) => {
+      const { offsetLeft, offsetTop, scrollX, scrollY, zoom } = api.getAppState();
+      api.addFiles(Object.values(files));
+      store.add(elements, (clientX - offsetLeft) / zoom.value - scrollX, (clientY - offsetTop) / zoom.value - scrollY);
+    });
     addEventListener("blur", save);
     addEventListener("focus", onFocus);
     return () => {
@@ -249,6 +256,7 @@ export function Notebook({ path, opened, onNotice }: Props) {
       removeEventListener("focus", onFocus);
       forget();
       stop();
+      stopDrops();
       cancelAnimationFrame(turning.current);
       store.close();
       board.current = null;

@@ -96,6 +96,8 @@ export interface LoadedPage {
 export interface PageChange {
   head: PageHead;
   rev: string;
+  /** What `rev` replaced, for a page that was already there. */
+  was?: string;
 }
 
 /** `conflict` is what another program put there; nothing was written then. */

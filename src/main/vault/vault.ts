@@ -367,7 +367,7 @@ export class Vault {
         const { page, rev } = await this.readOrRecover(docPath, pageId);
         const head = this.stampChanges(page.folio, changes);
         const result = await this.write(docPath, { ...page, folio: head }, rev);
-        if (!("conflict" in result)) return { head, rev: result.rev };
+        if (!("conflict" in result)) return { head, rev: result.rev, was: rev };
       }
       throw new Error("Another program keeps changing this file");
     });
