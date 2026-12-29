@@ -46,7 +46,7 @@ export function registerIpc({ settings, library, updater, vaults }: { settings: 
     if (!over) return finishPdf({ parts, title });
     const files = [...new Set(over.pages.flatMap(({ pdf }) => (pdf ? [pdf.file] : [])))];
     const paths = new Map(await Promise.all(files.map(async (file) => [file, await vaults.current.assetPath(over.docPath, file)] as const)));
-    return finishPdf({ parts, title, pages: over.pages.map(({ pdf, printed }) => ({ printed, ...(pdf && { original: { path: paths.get(pdf.file)!, page: pdf.page, of: pdf.of } }) })) });
+    return finishPdf({ parts, title, pages: over.pages.map(({ pdf, printed, ink }) => ({ printed, ink, ...(pdf && { original: { path: paths.get(pdf.file)!, page: pdf.page, of: pdf.of } }) })) });
   });
 
   handle("library:get", () => library.get());

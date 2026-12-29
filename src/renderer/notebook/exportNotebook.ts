@@ -94,7 +94,7 @@ export function notebookSource({ path, document, pages, page, pdfs }: Notebook):
         return { elements: [], files: {}, isBeside: false };
       });
       if (shown.isBeside) beside!.push(index + 1);
-      final.push({ ...(pdf && { pdf: { ...pdf, of: await pdfs.count(pdf.file) } }), printed: !pdf || shown.elements.length > 0 });
+      final.push({ ...(pdf && { pdf: { ...pdf, of: await pdfs.count(pdf.file) } }), printed: !pdf || shown.elements.length > 0, ...(pdf && { ink: inkOf(shown.elements) }) });
       if (!final.at(-1)!.printed) continue;
       const svg = await toSvg(index, shown, !pdf && hasPaper, true);
       const text = toText(ownNames(lighter(svg), `p${index}-`));
@@ -138,6 +138,9 @@ export function notebookSource({ path, document, pages, page, pdfs }: Notebook):
     },
   };
 }
+
+/** Where something is written, in points: 72 of them are 96 units. */
+const inkOf = (elements: readonly ExcalidrawElement[]) => elements.map((element) => getCommonBounds([element]).map((value) => +(value * 0.75).toFixed(1)) as [number, number, number, number]);
 
 /** The shapes that are at least partly on a page, with the frames that cut them off. */
 function reachingInto(elements: readonly ExcalidrawElement[], { x, y, width, height, inStrip = false }: Slot & { inStrip?: boolean }): ExcalidrawElement[] {

@@ -121,3 +121,17 @@ test("a file of 1,000 pages is there quickly", async () => {
   expect(Date.now() - start).toBeLessThan(process.env.CI ? 10_000 : 4_000);
   await close();
 });
+
+test("closing the app waits for an import", async () => {
+  const vault = await tempDir();
+  const { app, page } = await launchApp({ vault });
+  const bytes = [...(await makePdf([{}]))];
+  await page.evaluate((bytes) => {
+    const file = new File([new Uint8Array(bytes)], "Long.pdf");
+    void window.folio.vault.importPdf("", "Long", file, Array.from({ length: 2000 }, () => ({ width: 794, height: 1123 })));
+  }, bytes);
+  await expect.poll(async () => (await readdir(vault)).some((name) => name.startsWith(".new-")), { intervals: [5] }).toBe(true);
+  await app.close();
+  expect((await readdir(vault)).filter((name) => name.startsWith(".new-"))).toEqual([]);
+  expect(await readdir(join(vault, "Long.folio", "pages"))).toHaveLength(2000);
+});

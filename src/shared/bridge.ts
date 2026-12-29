@@ -33,6 +33,8 @@ export interface FinalPdfPage {
   /** `of` is how many pages that PDF has. */
   pdf?: PdfPlace & { of: number };
   printed: boolean;
+  /** Where something is written on a page of a PDF, in points from its top left corner: left, top, right, bottom. */
+  ink?: [number, number, number, number][];
 }
 
 /** A PDF that's ready. It waits on the disk until `saveAs` takes it. */

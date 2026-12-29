@@ -1,9 +1,16 @@
 import { app, dialog, ipcMain, type BrowserWindow } from "electron";
+import { setTimeout as wait } from "node:timers/promises";
 
 const WAIT_MS = 5000;
+/** An import of a very large file onto a slow drive takes a while. */
+const FINISH_MS = 60_000;
 
-/** Lets the interface save before its window closes, and asks if that doesn't work. `onKeptOpen` runs if the user stays. */
-export function guardClose(window: BrowserWindow, onKeptOpen: () => void) {
+/**
+ * Lets the interface save before its window closes, and asks if that doesn't
+ * work. Then waits for `finish`, without the window. `onKeptOpen` runs if the
+ * user stays.
+ */
+export function guardClose(window: BrowserWindow, finish: () => Promise<void>, onKeptOpen: () => void) {
   let mayClose = false;
   let asking = false;
   let quitting = false;
@@ -44,6 +51,9 @@ export function guardClose(window: BrowserWindow, onKeptOpen: () => void) {
         return;
       }
     }
+    const hiding = setTimeout(() => window.hide(), 300);
+    await Promise.race([finish().catch(() => {}), wait(FINISH_MS)]);
+    clearTimeout(hiding);
     mayClose = true;
     window.close();
     if (quitting) app.quit();

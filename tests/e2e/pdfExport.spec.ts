@@ -1,3 +1,4 @@
+import { PDFDocument } from "@cantoo/pdf-lib";
 import { expect, test, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -95,6 +96,24 @@ test("only the page in view, and pictures of it with the PDF behind the writing"
     );
     expect(colors, format).toEqual([[255, 0, 0], [0, 0, 255], [255, 255, 255]]);
   }
+  await app.close();
+});
+
+test("an answer written on a form's field is above it in the exported PDF, and other fields can still be filled in", async () => {
+  const form = await PDFDocument.load(await makePdf([{}]));
+  for (const [name, y] of [["answer", 842 - 60], ["other", 300]] as const) {
+    const field = form.getForm().createTextField(name);
+    field.setText(name);
+    field.addToPage(form.getPage(0), { x: 20, y, width: 200, height: 45 });
+  }
+  const app = await launchApp({ pdf: { bytes: await form.save(), sizes: [A4] } });
+  await writeOn(app.page, [1]);
+  const file = await exportAs(app, "PDF");
+  const fields = (await PDFDocument.load(file)).getForm().getFields();
+  expect(fields.map((field) => field.getName())).toEqual(["other"]);
+  await reopen(app, file);
+  await app.page.waitForFunction(() => !window.__excalidraw.getSceneElements().length);
+  await linesUp(app.page, 1, PLACE, "blue");
   await app.close();
 });
 

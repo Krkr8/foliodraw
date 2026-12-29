@@ -54,6 +54,9 @@ const IMAGE_ENDINGS: Record<string, string> = {
 
 /** Marks damaged pages that were put aside. */
 const DAMAGED = ".damaged-";
+/** Documents that are being made. */
+const UNFINISHED = ".new-";
+const LEFTOVER_AFTER_MS = 24 * 60 * 60 * 1000;
 /** On Windows these could lead out of the vault; on Linux they're ordinary letters. */
 const NOT_IN_PATHS = process.platform === "win32" ? /[\\:]/ : /\0/;
 
@@ -256,19 +259,21 @@ export class Vault {
   }
 
   /** Writes a new document. */
-  private async make(parent: string, path: string, document: DocumentFile, fill: (temp: string) => Promise<void>): Promise<void> {
-    // Made under a hidden name first, so a half-made document never shows up.
-    const temp = join(this.locateFolder(parent), `.new-${document.id}`);
-    try {
-      await mkdir(join(temp, "pages"), { recursive: true });
-      await mkdir(join(temp, "assets"));
-      await writeAtomic(join(temp, "document.json"), JSON.stringify(document));
-      await fill(temp);
-      await renameWithRetry(temp, this.locate(path));
-    } catch (error) {
-      await rm(temp, { recursive: true, force: true });
-      throw error;
-    }
+  private make(parent: string, path: string, document: DocumentFile, fill: (temp: string) => Promise<void>): Promise<void> {
+    return this.inTurn(document.id, async () => {
+      // Made under a hidden name first, so a half-made document never shows up.
+      const temp = join(this.locateFolder(parent), `${UNFINISHED}${document.id}`);
+      try {
+        await mkdir(join(temp, "pages"), { recursive: true });
+        await mkdir(join(temp, "assets"));
+        await writeAtomic(join(temp, "document.json"), JSON.stringify(document));
+        await fill(temp);
+        await renameWithRetry(temp, this.locate(path));
+      } catch (error) {
+        await rm(temp, { recursive: true, force: true });
+        throw error;
+      }
+    });
   }
 
   /** Opens a document: what it is and which pages it has. Their shapes come with `readPage`. */
@@ -578,9 +583,23 @@ export class Vault {
     return this.inTurn(page.folio.id, () => this.history.record(page));
   }
 
-  /** Clears out old versions. */
+  /** Clears out old versions, and what's left of imports that never ended, for example because the power went out. */
   async tidy(): Promise<void> {
     await this.remember(() => this.history.prune());
+    await this.remember(() => this.clearLeftovers(this.root));
+  }
+
+  private async clearLeftovers(folder: string): Promise<void> {
+    for (const entry of await readdir(folder, { withFileTypes: true })) {
+      const path = join(folder, entry.name);
+      const isLeftover = entry.isDirectory() ? entry.name.startsWith(UNFINISHED) : /^\..+\.tmp$/.test(entry.name);
+      // Another device may be importing into the same folder right now.
+      if (isLeftover && this.now() - (await stat(path)).mtimeMs > LEFTOVER_AFTER_MS) await rm(path, { recursive: true, force: true });
+      else if (entry.isDirectory() && !entry.name.startsWith(".")) {
+        const inside = isDocument(entry.name) ? join(path, "assets") : path;
+        await this.clearLeftovers(inside).catch(() => {}); // the others can still be cleared
+      }
+    }
   }
 
   /** True if the page at this path is exactly what we last saved there. */

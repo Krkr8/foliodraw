@@ -7,7 +7,7 @@ Write on PDFs. Sync through your own Google Drive comes next.
 - **Import PDFs** with the new button in the sidebar, or drop them on the window. Write on them with everything you have in a notebook. Scans and books with hundreds of pages open right away and stay smooth. The original file is never changed.
 - **Pages in between.** Add your own pages between those of a PDF, move and delete them, or put a whole PDF into a notebook with **Insert PDF…** in the page menu.
 - **Sticky notes** in five colors, on every page and whiteboard.
-- **Export the PDF with your writing on it.** Text can still be searched, and links, chapters and forms go on working.
+- **Export the PDF with your writing on it.** Text can still be searched, and links and chapters go on working. So do forms, except for the fields you wrote on. Pages you deleted are gone from the exported file.
 - PDFs in Arabic, Chinese or Japanese show correctly without internet, also when their fonts aren't in the file.
 
 PDFs that ask for a password can't be imported. Save a copy without one in another app first.

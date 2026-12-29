@@ -40,6 +40,11 @@ export class VaultHolder {
     return this.vault;
   }
 
+  /** Waits until nothing is being written any more. */
+  async idle(): Promise<void> {
+    await this.vault?.idle();
+  }
+
   async use(folder: string): Promise<void> {
     if (!isAbsolute(folder)) throw new Error("That isn't a folder.");
     await mkdir(folder, { recursive: true });

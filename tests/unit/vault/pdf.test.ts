@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { chmod, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -143,4 +143,35 @@ describe("inserting a PDF's pages", () => {
     const [first] = (await vault.open(path)).pages;
     await expect(vault.insertPdf(path, first!.id, bytes, sizes)).rejects.toThrow("notebook");
   });
+});
+
+it("clears out what an interrupted import left behind, unless it may still be going on elsewhere", async () => {
+  const path = await vault.importPdf("", "Slides", bytes, sizes);
+  await vault.createFolder("", "Physics");
+  const old = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+  const leave = async (place: string, isFolder: boolean, time?: Date) => {
+    const at = join(root, place);
+    if (isFolder) await mkdir(join(at, "assets"), { recursive: true });
+    else await writeFile(at, "half");
+    if (time) await utimes(at, time, time);
+  };
+  await leave(".new-old", true, old);
+  await leave("Physics/.new-old", true, old);
+  await leave("Physics/.new-now", true);
+  await leave(`${path}/assets/.old.tmp`, false, old);
+  await leave(`${path}/assets/.now.tmp`, false);
+  await vault.tidy();
+  expect((await readdir(root)).filter((name) => name.startsWith(".new"))).toEqual([]);
+  expect(await readdir(join(root, "Physics"))).toEqual([".new-now"]);
+  expect((await readdir(join(root, path, "assets"))).sort()).toEqual([".now.tmp", `${id}.pdf`].sort());
+});
+
+it("counts an import as something that's going on", async () => {
+  const importing = vault.importPdf("", "Slides", bytes, Array.from({ length: 200 }, () => sizes[0]!));
+  let isDone = false;
+  void importing.then(() => (isDone = true));
+  await new Promise((done) => setTimeout(done, 5));
+  await vault.idle();
+  await Promise.resolve();
+  expect(isDone).toBe(true);
 });
