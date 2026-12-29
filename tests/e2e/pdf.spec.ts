@@ -33,6 +33,7 @@ test("a notebook becomes a PDF with its pages, their text and their paper", asyn
   expect(file.fileName).toBe("Test.pdf");
   const pdf = await readPdf(file);
   expect(pdf.sizes).toEqual([[596, 842], [596, 842], [596, 842], [792, 612]].map(([w, h]) => [expect.closeTo(w!, -0.5), expect.closeTo(h!, -0.5)]));
+  expect(pdf.title).toBe("Test");
   expect(pdf.text[0]).toContain("Hello");
   // PDFs may hold Arabic letters in either order and in the shapes they were drawn with.
   const letters = [...pdf.text[0]!.normalize("NFKC")].filter((letter) => /[\u0600-\u06ff]/.test(letter)).sort();

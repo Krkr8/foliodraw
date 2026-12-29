@@ -1,6 +1,7 @@
 import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import type { BinaryFiles } from "@excalidraw/excalidraw/types";
 import type { PrintPage } from "../../shared/bridge";
+import { lighterStroke } from "../../shared/lighterStroke";
 import { paperLines } from "../../shared/paperLines";
 import { A4 } from "../../shared/strip";
 import type { DocumentFile, PageHead, PageSize, PaperStyle, Side } from "../../shared/types";
@@ -66,7 +67,7 @@ export function notebookSource({ path, document, pages, page }: Notebook): Expor
           unread.push(index + 1);
           return cutOut([], {}, sizeOf(head));
         });
-        const text = toText(ownNames(svg, `p${index}-`));
+        const text = toText(ownNames(lighter(svg), `p${index}-`));
         if (batch.length === MOST_PAGES || letters + text.length > MOST_LETTERS) await print();
         batch.push({ svg: text, size: sizeOf(head) });
         letters += text.length;
@@ -74,8 +75,7 @@ export function notebookSource({ path, document, pages, page }: Notebook): Expor
       signal.throwIfAborted();
       await print();
       signal.throwIfAborted();
-      const bytes = parts.length === 1 ? parts[0]! : await window.folio.pdf.join(parts);
-      return { name: onlyPage ? pageName : `${name}.pdf`, bytes, unread };
+      return { name: onlyPage ? pageName : `${name}.pdf`, bytes: await window.folio.pdf.finish(parts, name), unread };
     },
   };
 }
@@ -110,6 +110,17 @@ function paperOf(size: PageSize, style: PaperStyle, side: Side, { x, y }: { x: n
   }
   if (margin !== null) group.append(add("path", { d: `M${short(margin)} 0V${height}`, stroke: PAPER_COLORS.margin, "stroke-width": 1.8 }));
   return group;
+}
+
+/** Pen strokes take up most of a notebook's PDF. */
+function lighter(svg: SVGSVGElement): SVGSVGElement {
+  for (const path of svg.querySelectorAll("path")) {
+    const d = lighterStroke(path.getAttribute("d") ?? "");
+    if (!d) continue;
+    path.setAttribute("d", d);
+    path.setAttribute("transform", `${path.getAttribute("transform") ?? ""} scale(0.01)`);
+  }
+  return svg;
 }
 
 /**

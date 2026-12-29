@@ -5,7 +5,7 @@ import { getDocument, OPS } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { tempDir, type LaunchedApp } from "./app";
 
 /** Exports through the menu and answers the "Save as" window with a file in a test folder. */
-export async function exportAs({ app, page }: LaunchedApp, format: string, change?: (dialog: ReturnType<Page["getByRole"]>) => Promise<unknown>) {
+export async function exportAs({ app, page }: LaunchedApp, format: string, change?: (dialog: ReturnType<Page["getByRole"]>) => Promise<unknown>, timeout = 25_000) {
   const folder = await tempDir();
   await app.evaluate(({ dialog }, folder) => {
     dialog.showSaveDialog = (async (...args: unknown[]) => {
@@ -19,12 +19,13 @@ export async function exportAs({ app, page }: LaunchedApp, format: string, chang
   await dialog.getByRole("radio", { name: format }).check();
   await change?.(dialog);
   await dialog.getByRole("button", { name: "Save" }).click();
-  await expect(dialog).toBeHidden({ timeout: 25_000 }); // the largest pictures take a few seconds
+  await expect(dialog).toBeHidden({ timeout }); // the largest pictures take a few seconds
   const [name] = await readdir(folder);
   return Object.assign(await readFile(join(folder, name!)), { fileName: name! });
 }
 
 export interface ReadPdf {
+  title: unknown;
   /** In points: 72 are one inch. */
   sizes: [number, number][];
   text: string[];
@@ -35,7 +36,8 @@ export interface ReadPdf {
 
 export async function readPdf(file: Buffer): Promise<ReadPdf> {
   const pdf = await getDocument({ data: new Uint8Array(file), verbosity: 0, useSystemFonts: false }).promise;
-  const read: ReadPdf = { sizes: [], text: [], drawn: [], images: [] };
+  const { info } = await pdf.getMetadata();
+  const read: ReadPdf = { title: (info as { Title?: unknown }).Title, sizes: [], text: [], drawn: [], images: [] };
   for (let number = 1; number <= pdf.numPages; number++) {
     const page = await pdf.getPage(number);
     const [x, y, right, top] = page.view as [number, number, number, number];

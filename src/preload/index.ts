@@ -31,7 +31,7 @@ const bridge: FolioBridge = {
   saveAs: ask("saveAs"),
   pdf: {
     print: ask("pdf:print"),
-    join: ask("pdf:join"),
+    finish: ask("pdf:finish"),
   },
   library: {
     get: ask("library:get"),

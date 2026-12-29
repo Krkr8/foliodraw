@@ -56,10 +56,11 @@ export async function printPdf(pages: readonly PrintPage[]): Promise<Uint8Array>
   }
 }
 
-/** One PDF with the pages of all of them. */
-export async function joinPdfs(parts: readonly Uint8Array[]): Promise<Uint8Array> {
+/** One PDF from everything that was printed for it. */
+export async function finishPdf(parts: readonly Uint8Array[], title: string): Promise<Uint8Array> {
   const { PDFDocument } = await import("@cantoo/pdf-lib");
   const whole = await PDFDocument.create();
+  whole.setTitle(title);
   whole.setCreator("FolioDraw");
   for (const part of parts) {
     const read = await PDFDocument.load(part);

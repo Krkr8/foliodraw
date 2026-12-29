@@ -62,10 +62,10 @@ function shapesToExport(api: ExcalidrawImperativeAPI, onlySelected: boolean): re
 export const whiteboardSource = (api: ExcalidrawImperativeAPI, name: string): ExportSource => ({
   isEmpty: shapesToExport(api, false).length === 0,
   hasSelection: shapesToExport(api, true).length > 0,
-  make: async (format, options) => ({ name: `${name}.${format}`, bytes: await makeWhiteboard(api, format, options) }),
+  make: async (format, options) => ({ name: `${name}.${format}`, bytes: await makeWhiteboard(api, name, format, options) }),
 });
 
-async function makeWhiteboard(api: ExcalidrawImperativeAPI, format: ExportFormat, { background, onlySelected }: ExportOptions): Promise<Uint8Array> {
+async function makeWhiteboard(api: ExcalidrawImperativeAPI, name: string, format: ExportFormat, { background, onlySelected }: ExportOptions): Promise<Uint8Array> {
   const elements = shapesToExport(api, onlySelected);
   const files = api.getFiles();
   const appState = { ...api.getAppState(), exportBackground: background, exportWithDarkMode: false, exportEmbedScene: false };
@@ -89,7 +89,8 @@ async function makeWhiteboard(api: ExcalidrawImperativeAPI, format: ExportFormat
   if (format === "svg") return encode(toText(svg));
   const { width, height } = svg.viewBox.baseVal;
   const scale = Math.min(1, MAX_PAGE / Math.max(width, height));
-  return window.folio.pdf.print([{ svg: toText(svg), size: { width: Math.ceil(width * scale), height: Math.ceil(height * scale) } }]);
+  const { pdf } = window.folio;
+  return pdf.finish([await pdf.print([{ svg: toText(svg), size: { width: Math.ceil(width * scale), height: Math.ceil(height * scale) } }])], name);
 }
 
 /**

@@ -41,7 +41,7 @@ try {
   // Printing needs a hidden window, joining a library that is loaded only then.
   const pdf = await page.evaluate(async () => {
     const part = await window.folio.pdf.print([{ svg: "<svg></svg>", size: { width: 794, height: 1123 } }]);
-    return new TextDecoder("latin1").decode((await window.folio.pdf.join([part, part])).slice(0, 5));
+    return new TextDecoder("latin1").decode((await window.folio.pdf.finish([part, part], "Test")).slice(0, 5));
   });
   if (pdf !== "%PDF-") throw new Error("It can't make PDFs");
   console.log(`OK: FolioDraw ${await app.evaluate(({ app }) => app.getVersion())} started`);

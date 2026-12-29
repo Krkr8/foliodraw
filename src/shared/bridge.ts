@@ -37,8 +37,8 @@ export interface FolioBridge {
   pdf: {
     /** Makes a PDF with one page for each of these. All of them are in memory at once. */
     print(pages: PrintPage[]): Promise<Uint8Array>;
-    /** One PDF with the pages of all of them. */
-    join(parts: Uint8Array[]): Promise<Uint8Array>;
+    /** One PDF from everything that was printed for it. */
+    finish(parts: Uint8Array[], title: string): Promise<Uint8Array>;
   };
   /** Excalidraw's shape library. */
   library: {

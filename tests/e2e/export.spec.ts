@@ -160,5 +160,6 @@ test("exports a whiteboard as a PDF page of its size", async () => {
   expect(Math.abs(pdf.sizes[0]![0] - (width + 32) * 0.75)).toBeLessThan(3);
   expect(Math.abs(pdf.sizes[0]![1] - (height + 32) * 0.75)).toBeLessThan(3);
   expect(pdf.text).toEqual(["Hello"]);
+  expect(pdf.title).toBe("Test");
   await launched.close();
 });
