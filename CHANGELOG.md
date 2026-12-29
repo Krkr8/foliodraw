@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.0
+
+Notebooks are here. PDFs to write on come next.
+
+- **Notebooks** with grid, lined, dotted or blank pages, in millimeters that are right when you print them. Add, move and delete pages, with undo. Notebooks with hundreds of pages open right away.
+- **The margin on the left or right.** With the margin on the right, pages turn from right to left, as in an Arabic notebook. Changing the side or the paper never moves what you wrote.
+- **Export to PDF** for notebooks and whiteboards, with or without the paper. Text in it can be searched and copied.
+- Each page has its own version history.
+- **Fixed:** if another program changed a whiteboard's file while it was open, a shape could disappear in rare cases.
+
+Older versions of FolioDraw can't open notebooks. Whiteboards stay as they are.
+
 ## 0.1.1
 
 - If a drawing can't be saved while an update is about to restart FolioDraw, and you choose **Keep open**, the update is offered again. Before, the message stayed on "Restarting…", and the update was installed the next time you closed FolioDraw.
