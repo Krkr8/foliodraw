@@ -1,0 +1,44 @@
+{
+  "name": "foliodraw",
+  "productName": "FolioDraw",
+  "version": "0.0.1",
+  "description": "Whiteboards, notebook pages and PDFs in one app, built on Excalidraw.",
+  "license": "MIT",
+  "author": "Krkr8",
+  "repository": "github:Krkr8/foliodraw",
+  "private": true,
+  "type": "module",
+  "main": "out/main/index.js",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "fonts": "node tool/copy-fonts.mjs",
+    "dev": "npm run fonts && electron-vite dev",
+    "build": "npm run fonts && electron-vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "e2e": "node tool/e2e.mjs",
+    "check": "node tool/check.mjs"
+  },
+  "dependencies": {
+    "@excalidraw/excalidraw": "0.18.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "@types/node": "24.19.5",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.4.0",
+    "electron": "45.8.2",
+    "electron-vite": "6.0.0",
+    "typescript": "7.1.2",
+    "vite": "8.4.6",
+    "vitest": "5.1.2"
+  },
+  "allowScripts": {
+    "electron@45.8.2": true
+  }
+}

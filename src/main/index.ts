@@ -1,0 +1,63 @@
+import { app, BrowserWindow, Menu, shell } from "electron";
+import { join } from "node:path";
+import { APP_ORIGIN, registerAppScheme, serveApp } from "./appProtocol";
+import { loadWindowState, saveWindowState } from "./windowState";
+
+if (process.env.FOLIODRAW_USER_DATA) app.setPath("userData", process.env.FOLIODRAW_USER_DATA);
+if (process.env.FOLIODRAW_TEST) {
+  // Tests run several windows at once; covered ones must keep drawing.
+  app.commandLine.appendSwitch("disable-renderer-backgrounding");
+  app.commandLine.appendSwitch("disable-backgrounding-occluded-windows");
+}
+
+let window: BrowserWindow | null = null;
+
+function createWindow() {
+  const stateFile = join(app.getPath("userData"), "window.json");
+  const { bounds, maximized } = loadWindowState(stateFile);
+  window = new BrowserWindow({
+    width: 1280,
+    height: 800,
+    ...bounds,
+    minWidth: 480,
+    minHeight: 400,
+    show: false,
+    webPreferences: {
+      preload: join(import.meta.dirname, "../preload/index.cjs"),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+    },
+  });
+  if (maximized) window.maximize();
+  window.once("ready-to-show", () => window?.show());
+  window.on("close", () => window && saveWindowState(stateFile, window));
+  window.on("closed", () => (window = null));
+
+  const { webContents } = window;
+  webContents.setWindowOpenHandler(({ url }) => {
+    if (/^(https?|mailto):/.test(url)) void shell.openExternal(url);
+    return { action: "deny" };
+  });
+  const home = process.env.ELECTRON_RENDERER_URL ?? `${APP_ORIGIN}/index.html`;
+  webContents.on("will-navigate", (event) => {
+    if (new URL(event.url).origin !== new URL(home).origin || !event.url.startsWith(new URL(home).protocol)) event.preventDefault();
+  });
+  void window.loadURL(home);
+}
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  registerAppScheme();
+  app.on("second-instance", () => {
+    if (window?.isMinimized()) window.restore();
+    window?.focus();
+  });
+  app.on("window-all-closed", () => app.quit());
+  void app.whenReady().then(() => {
+    Menu.setApplicationMenu(null);
+    serveApp(join(import.meta.dirname, "../renderer"));
+    createWindow();
+  });
+}
