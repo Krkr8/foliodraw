@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import type { FolderNode, TreeNode } from "../../shared/types";
 import { Dialog } from "../Dialog";
 import { saveOpenBoard } from "../editor/openBoard";
@@ -68,7 +68,8 @@ export function Sidebar({ vaultName, nodes, openPath, onOpen, onChanged, onReloc
     if (openPath && parentOf(openPath)) expand(parentOf(openPath));
   }, [openPath]);
 
-  useEffect(() => {
+  // A layout effect: shortcuts work from the moment the sidebar can be seen.
+  useLayoutEffect(() => {
     const shortcuts = (event: KeyboardEvent) => {
       if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey || document.querySelector("dialog[open]")) return;
       if (event.code === "KeyN") startNew("document");
