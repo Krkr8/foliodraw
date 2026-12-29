@@ -86,6 +86,7 @@ let slots: Slot[];
 let sessions: Map<string, FakeSession>;
 let onDisk: Record<string, ExcalidrawElement[]>;
 let closed: string[];
+let broken = true;
 
 const ids = (n: number) => Array.from({ length: n }, (_, i) => `p${String(i).padStart(3, "0")}`);
 /** Shows these pages, as if the window were exactly over them. */
@@ -116,7 +117,7 @@ function start(count: number, disk: Record<string, ExcalidrawElement[]> = {}) {
     api: canvas.api,
     slots,
     async load(id) {
-      if (id === "broken") throw new Error("damaged");
+      if (id === "broken" && broken) throw new Error("damaged");
       const session: FakeSession = {
         saved: [],
         order: [],
@@ -141,7 +142,10 @@ function start(count: number, disk: Record<string, ExcalidrawElement[]> = {}) {
   });
 }
 
-beforeEach(() => void (nonce = 1));
+beforeEach(() => {
+  nonce = 1;
+  broken = true;
+});
 
 describe("loading", () => {
   it("shows the pages in view and two on each side, at their place", async () => {
@@ -189,6 +193,16 @@ describe("loading", () => {
     expect(canvas.clear).toHaveBeenCalled();
     expect(store.loaded()).not.toContain("p001");
     expect(canvas.elements.length).toBeLessThanOrEqual(8000);
+  });
+  it("tries a page again that couldn't be read", async () => {
+    start(3);
+    slots = layout(["p000", "broken", "p002"].map(head));
+    await store.rearrange(slots);
+    await look(0, 2);
+    broken = false;
+    await store.retry(["p000", "broken"]);
+    expect(store.loaded()).toEqual(["p000", "broken", "p002"]);
+    expect(store.failed.size).toBe(0);
   });
   it("puts everything back when another drawing replaces the canvas", async () => {
     start(3, { p000: [shape("a", 10, 10), shape("b", 20, 20)], p001: [shape("c")] });

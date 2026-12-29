@@ -1,6 +1,7 @@
 import type { Settings } from "./settings";
 import type {
   Asset,
+  DeletedPage,
   DocumentFile,
   DocumentKind,
   LoadedPage,
@@ -76,6 +77,8 @@ export interface FolioBridge {
     writePage(docPath: string, page: PageFile, rev: string): Promise<SaveResult>;
     /** Adds a page to a notebook, after another one or as the first. The new page comes first in the result; others may have moved. */
     addPage(docPath: string, after: string | null, details?: { size?: PageSize; paper?: PaperStyle | null }): Promise<[PageChange, ...PageChange[]]>;
+    /** The last one deleted comes first. `changePage` brings them back. */
+    deletedPages(docPath: string): Promise<DeletedPage[]>;
     /** Puts a page after another one, or first. Returns every page that got a new position. */
     movePage(docPath: string, pageId: string, after: string | null): Promise<PageChange[]>;
     changePage(docPath: string, pageId: string, changes: { deleted?: boolean; paper?: PaperStyle | null }): Promise<PageChange>;

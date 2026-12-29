@@ -10,6 +10,7 @@ const FORMATS: Record<ExportFormat, [label: string, detail: string]> = {
 };
 
 const list = new Intl.ListFormat("en");
+const pagesIn = (numbers: number[]) => `${numbers.length === 1 ? "page" : "pages"} ${list.format(numbers.map(String))}`;
 
 export function ExportDialog({ source, onClose }: { source: ExportSource; onClose(): void }) {
   const { pages, isEmpty, hasSelection } = source;
@@ -21,7 +22,7 @@ export function ExportDialog({ source, onClose }: { source: ExportSource; onClos
   const [state, setState] = useState<"ready" | "saving">("ready");
   const [problem, setProblem] = useState("");
   const [page, setPage] = useState(0);
-  const [unread, setUnread] = useState<number[]>([]);
+  const [notes, setNotes] = useState<string[]>([]);
   const stop = useRef(new AbortController());
   useEffect(() => () => stop.current.abort(), []);
 
@@ -31,11 +32,14 @@ export function ExportDialog({ source, onClose }: { source: ExportSource; onClos
     setPage(0);
     setProblem("This couldn't be exported.");
     try {
-      const { name, bytes, unread = [] } = await source.make(format, { background, onlySelected, onlyPage }, setPage, signal);
+      const { name, bytes, unread = [], beside = [] } = await source.make(format, { background, onlySelected, onlyPage }, setPage, signal);
       if (signal.aborted) return;
       setProblem("This couldn't be saved. Try another folder.");
       if (await window.folio.saveAs(name, bytes)) {
-        if (unread.length) setUnread(unread);
+        const notes: string[] = [];
+        if (unread.length) notes.push(unread.length === 1 ? `Page ${unread[0]} can't be read, so it's empty in the PDF.` : `P${pagesIn(unread).slice(1)} can't be read, so they're empty in the PDF.`);
+        if (beside.length) notes.push(`There's something beside the paper of ${pagesIn(beside)}. It isn't in the PDF.`);
+        if (notes.length) setNotes(notes);
         else onClose();
       } else setProblem("");
     } catch {
@@ -44,13 +48,13 @@ export function ExportDialog({ source, onClose }: { source: ExportSource; onClos
     setState("ready");
   };
 
-  if (unread.length) {
+  if (notes.length) {
     return (
       <Dialog label="Export" onClose={onClose}>
         <h2>Saved, but not complete</h2>
-        <p>
-          {unread.length === 1 ? "Page" : "Pages"} {list.format(unread.map(String))} can't be read, so {unread.length === 1 ? "it's" : "they're"} empty in the PDF.
-        </p>
+        {notes.map((note) => (
+          <p key={note}>{note}</p>
+        ))}
         <div className="dialog-actions">
           <button className="primary" onClick={onClose}>
             Close

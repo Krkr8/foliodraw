@@ -5,6 +5,11 @@ const ORIGIN = "app://print";
 const TIME_LIMIT_MS = 120_000;
 const CONTENT_SECURITY_POLICY = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:";
 
+/** Windows that are printing. */
+const printing = new Set<BrowserWindow>();
+/** The app closes. An invisible window would keep it running. */
+export const stopPrinting = () => printing.forEach((window) => window.destroy());
+
 const documents = new Map<string, string>();
 let prepared: Session | null = null;
 let count = 0;
@@ -37,6 +42,7 @@ export async function printPdf(pages: readonly PrintPage[]): Promise<Uint8Array>
   const url = `${ORIGIN}/${++count}`;
   documents.set(url, toHtml(pages));
   const window = new BrowserWindow({ show: false, webPreferences: { session: printSession(), sandbox: true, contextIsolation: true, nodeIntegration: false } });
+  printing.add(window);
   const { webContents } = window;
   webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   webContents.on("will-navigate", (event) => event.preventDefault());
@@ -52,6 +58,7 @@ export async function printPdf(pages: readonly PrintPage[]): Promise<Uint8Array>
   } finally {
     clearTimeout(timer!);
     documents.delete(url);
+    printing.delete(window);
     window.destroy();
   }
 }

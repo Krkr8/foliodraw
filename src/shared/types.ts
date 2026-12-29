@@ -82,6 +82,8 @@ export interface OpenDocument {
   pages: PageHead[];
   /** Files that aren't this document's pages, such as a sync program's second copies. */
   skipped: string[];
+  /** Ids of pages whose files are there but can't be read right now. */
+  unreadable: string[];
 }
 
 export interface LoadedPage {
@@ -98,6 +100,12 @@ export interface PageChange {
   rev: string;
   /** What `rev` replaced, for a page that was already there. */
   was?: string;
+}
+
+/** `time` is when it was deleted, or changed after that. */
+export interface DeletedPage {
+  head: PageHead;
+  time: number;
 }
 
 /** `conflict` is what another program put there; nothing was written then. */

@@ -48,6 +48,10 @@ export interface PageStore<S extends PageSession = PageSession> {
   add(elements: readonly ExcalidrawElement[], x: number, y: number): void;
   /** Pages were added, removed or moved. The page `keep` stays where it is in the window. */
   rearrange(slots: Slot[], keep?: string): Promise<void>;
+  /** Reads pages again that couldn't be read. */
+  retry(ids: readonly string[]): Promise<void>;
+  /** What's on a page now. */
+  shapesOn(pageId: string): ExcalidrawElement[];
   /** Saves everything. Rejects if that doesn't work. */
   flush(): Promise<void>;
   /** Call it before Excalidraw closes and throws its shapes away. */
@@ -481,6 +485,13 @@ export function createPageStore<S extends PageSession>({
       put(withAdded(onCanvas(), drawing, x, y), CaptureUpdateAction.IMMEDIATELY);
       dirty = true;
       sync();
+    },
+    async retry(ids) {
+      if (ids.map((id) => failed.delete(id)).includes(true) && view) await show(view);
+    },
+    shapesOn(pageId) {
+      sync();
+      return onCanvas().filter(({ id, isDeleted }) => !isDeleted && known.get(id)?.pageId === pageId);
     },
     async rearrange(next, keep) {
       while (!closed && inUse()) await new Promise((done) => setTimeout(done, 50));

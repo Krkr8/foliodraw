@@ -1,10 +1,12 @@
+import { getCommonBounds } from "@excalidraw/excalidraw";
 import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import type { BinaryFiles } from "@excalidraw/excalidraw/types";
 import type { PrintPage } from "../../shared/bridge";
 import { lighterStroke } from "../../shared/lighterStroke";
 import { paperLines } from "../../shared/paperLines";
-import { A4 } from "../../shared/strip";
+import { A4, layout, shift, type Slot } from "../../shared/strip";
 import type { DocumentFile, PageHead, PageSize, PaperStyle, Side } from "../../shared/types";
+import { withIds } from "../../shared/withIds";
 import { cutOut, cutOutPicture, encode, excalidrawFile, toText, type ExportSource } from "../editor/exporting";
 import { ImageStore } from "../editor/images";
 import { read, sessionOf } from "../editor/sessions";
@@ -12,6 +14,8 @@ import { PAPER_COLORS } from "./drawPaper";
 
 // How much is printed at once. A long notebook as a single document would fill the memory.
 const MOST_PAGES = 20;
+/** Shapes are looked for on this many pages above and below. */
+const REACH = 2;
 const MOST_LETTERS = 20_000_000;
 
 interface Notebook {
@@ -28,11 +32,42 @@ export function notebookSource({ path, document, pages, page }: Notebook): Expor
   const inView = pages.findIndex(({ id }) => id === page) + 1;
   const sizeOf = (head: PageHead) => head.size?.v ?? A4;
   const drawPaper = (svg: SVGSVGElement, head: PageHead) => svg.querySelector("defs")!.after(paperOf(sizeOf(head), head.paper?.v ?? paper.v, side.v, svg.viewBox.baseVal));
-  const toSvg = async (head: PageHead, withPaper: boolean) => {
-    const { elements, files } = await contentOf(path, head.id);
+  const slots = layout(pages);
+  /** Pages next to each other need each other's shapes. */
+  const contents = new Map<number, Promise<Content>>();
+  const contentAt = (index: number) => {
+    for (const other of contents.keys()) if (Math.abs(other - index) > 2 * REACH) contents.delete(other);
+    if (!contents.has(index)) contents.set(index, contentOf(path, pages[index]!.id));
+    return contents.get(index)!;
+  };
+  /** Everything that shows on a page, as it does in the notebook: also what reaches over from the pages above and below. */
+  const shownOn = async (index: number): Promise<Content & { isBeside: boolean }> => {
+    const own = await contentAt(index);
+    let { files } = own;
+    const elements: ExcalidrawElement[] = [];
+    for (let at = Math.max(0, index - REACH); at <= Math.min(pages.length - 1, index + REACH); at++) {
+      if (at === index) {
+        elements.push(...own.elements);
+        continue;
+      }
+      const other = await contentAt(at).catch(() => null);
+      if (!other) continue;
+      const placed = shift(shift(other.elements, slots[at]!, "strip"), slots[index]!, "page");
+      const reaching = reachingInto(placed, slots[index]!);
+      if (!reaching.length) continue;
+      elements.push(...withIds(reaching, new Map(reaching.map(({ id }) => [id, `${at}-${id}`]))));
+      files = { ...other.files, ...files };
+    }
+    const near = slots.slice(Math.max(0, index - REACH), index + REACH + 1);
+    const seen = new Set(near.flatMap((slot) => reachingInto(shift(own.elements, slots[index]!, "strip"), { ...slot, inStrip: true }).map(({ id }) => id)));
+    return { elements, files, isBeside: own.elements.some(({ id }) => !seen.has(id)) };
+  };
+  const toSvg = async (index: number, withPaper: boolean) => {
+    const head = pages[index]!;
+    const { elements, files, isBeside } = await shownOn(index);
     const svg = await cutOut(elements, files, sizeOf(head));
     if (withPaper) drawPaper(svg, head);
-    return svg;
+    return { svg, isBeside };
   };
 
   return {
@@ -42,10 +77,13 @@ export function notebookSource({ path, document, pages, page }: Notebook): Expor
     async make(format, { background, onlyPage }, onPage, signal) {
       const head = pages[inView - 1]!;
       const pageName = `${name}, page ${inView}.${format}`;
-      if (format === "svg") return { name: pageName, bytes: encode(toText(await toSvg(head, background))) };
+      if (format === "svg") return { name: pageName, bytes: encode(toText((await toSvg(inView - 1, background)).svg)) };
       if (format !== "pdf") {
-        const { elements, files } = await contentOf(path, head.id);
-        if (format === "excalidraw") return { name: pageName, bytes: excalidrawFile(elements, "#ffffff", files) };
+        if (format === "excalidraw") {
+          const { elements, files } = await contentAt(inView - 1);
+          return { name: pageName, bytes: excalidrawFile(elements, "#ffffff", files) };
+        }
+        const { elements, files } = await shownOn(inView - 1);
         const behind = background ? await cutOut([], {}, sizeOf(head)) : null;
         if (behind) drawPaper(behind, head);
         return { name: pageName, bytes: await cutOutPicture(elements, files, sizeOf(head), behind) };
@@ -53,6 +91,7 @@ export function notebookSource({ path, document, pages, page }: Notebook): Expor
 
       const parts: Uint8Array[] = [];
       const unread: number[] = [];
+      const beside: number[] = [];
       let batch: PrintPage[] = [];
       let letters = 0;
       const print = async () => {
@@ -63,10 +102,11 @@ export function notebookSource({ path, document, pages, page }: Notebook): Expor
       for (const [index, head] of onlyPage ? ([[inView - 1, pages[inView - 1]!]] as const) : pages.entries()) {
         signal.throwIfAborted();
         onPage(index + 1);
-        const svg = await toSvg(head, background).catch(async () => {
+        const { svg, isBeside } = await toSvg(index, background).catch(async () => {
           unread.push(index + 1);
-          return cutOut([], {}, sizeOf(head));
+          return { svg: await cutOut([], {}, sizeOf(head)), isBeside: false };
         });
+        if (isBeside) beside.push(index + 1);
         const text = toText(ownNames(lighter(svg), `p${index}-`));
         if (batch.length === MOST_PAGES || letters + text.length > MOST_LETTERS) await print();
         batch.push({ svg: text, size: sizeOf(head) });
@@ -75,13 +115,39 @@ export function notebookSource({ path, document, pages, page }: Notebook): Expor
       signal.throwIfAborted();
       await print();
       signal.throwIfAborted();
-      return { name: onlyPage ? pageName : `${name}.pdf`, bytes: await window.folio.pdf.finish(parts, name), unread };
+      return { name: onlyPage ? pageName : `${name}.pdf`, bytes: await window.folio.pdf.finish(parts, name), unread, beside };
     },
   };
 }
 
+/** The shapes that are at least partly on a page, with the frames that cut them off. */
+function reachingInto(elements: readonly ExcalidrawElement[], { x, y, width, height, inStrip = false }: Slot & { inStrip?: boolean }): ExcalidrawElement[] {
+  const [left, top] = inStrip ? [x, y] : [0, 0];
+  const inside = elements.filter((element) => {
+    const [x1, y1, x2, y2] = getCommonBounds([element]);
+    return x2 > left && x1 < left + width && y2 > top && y1 < top + height;
+  });
+  const frames = new Set(inside.map(({ frameId }) => frameId));
+  return elements.filter((element) => frames.has(element.id) || inside.includes(element));
+}
+
+/** A small picture of a page that isn't open, or null if it's empty. */
+export async function pagePreview(path: string, { notebook }: DocumentFile, head: PageHead): Promise<Uint8Array<ArrayBuffer> | null> {
+  const { elements, files } = await contentOf(path, head.id);
+  if (!elements.length) return null;
+  const size = head.size?.v ?? A4;
+  const paper = await cutOut([], {}, size);
+  paper.querySelector("defs")!.after(paperOf(size, head.paper?.v ?? notebook!.paper.v, notebook!.side.v, paper.viewBox.baseVal));
+  return cutOutPicture(elements, files, size, paper, 400 / size.width);
+}
+
+interface Content {
+  elements: ExcalidrawElement[];
+  files: BinaryFiles;
+}
+
 /** What's on a page now, saved or not. */
-async function contentOf(path: string, pageId: string): Promise<{ elements: ExcalidrawElement[]; files: BinaryFiles }> {
+async function contentOf(path: string, pageId: string): Promise<Content> {
   const session = sessionOf(pageId);
   const page = session?.page ?? (await window.folio.vault.readPage(path, pageId)).page;
   const elements = read(page.elements.filter((element) => !element.isDeleted));

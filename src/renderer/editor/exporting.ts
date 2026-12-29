@@ -20,6 +20,8 @@ export interface Exported {
   bytes: Uint8Array;
   /** Numbers of pages that couldn't be read and are empty. */
   unread?: number[];
+  /** Numbers of pages that have something beside their paper, where the export doesn't reach. */
+  beside?: number[];
 }
 
 /** What the export window offers for a document. */
@@ -65,6 +67,21 @@ export const whiteboardSource = (api: ExcalidrawImperativeAPI, name: string): Ex
   make: async (format, options) => ({ name: `${name}.${format}`, bytes: await makeWhiteboard(api, name, format, options) }),
 });
 
+const SVG = "http://www.w3.org/2000/svg";
+/** Two mistakes in Excalidraw's SVGs. */
+function repaired(svg: SVGSVGElement): SVGSVGElement {
+  // Right-aligned text that runs from right to left would begin where it should end.
+  for (const text of svg.querySelectorAll('text[direction="rtl"][text-anchor="end"]')) if (Number(text.getAttribute("x"))) text.setAttribute("text-anchor", "start");
+  // With a namespace it has no effect, so frames wouldn't cut off what's in them.
+  for (const element of svg.querySelectorAll("*")) {
+    const clip = element.getAttributeNS(SVG, "clip-path");
+    if (!clip) continue;
+    element.removeAttributeNS(SVG, "clip-path");
+    element.setAttribute("clip-path", clip);
+  }
+  return svg;
+}
+
 async function makeWhiteboard(api: ExcalidrawImperativeAPI, name: string, format: ExportFormat, { background, onlySelected }: ExportOptions): Promise<Uint8Array> {
   const elements = shapesToExport(api, onlySelected);
   const files = api.getFiles();
@@ -84,7 +101,7 @@ async function makeWhiteboard(api: ExcalidrawImperativeAPI, name: string, format
     });
     return toBytes(blob);
   }
-  const svg = await exportToSvg({ elements, appState, files, exportPadding: PADDING });
+  const svg = repaired(await exportToSvg({ elements, appState, files, exportPadding: PADDING }));
   svg.querySelector("style.style-fonts")?.append(await arabicFontRules(elements));
   if (format === "svg") return encode(toText(svg));
   const { width, height } = svg.viewBox.baseVal;
@@ -106,15 +123,15 @@ const LINE_ROOM = 64;
 const NO_BACKGROUND = { exportBackground: false, exportWithDarkMode: false };
 
 /** A part of a drawing: `size` large, with its upper left corner at 0, 0. Nothing is drawn behind the shapes. */
-export async function cutOut(elements: readonly ExcalidrawElement[], files: BinaryFiles, size: PageSize): Promise<SVGSVGElement> {
-  const svg = await exportToSvg({ elements: withCorner(elements), appState: NO_BACKGROUND, files, exportPadding: LINE_ROOM });
+export async function cutOut(elements: readonly ExcalidrawElement[], files: BinaryFiles, size: PageSize, withFonts = true): Promise<SVGSVGElement> {
+  const svg = repaired(await exportToSvg({ elements: withCorner(elements), appState: NO_BACKGROUND, files, exportPadding: LINE_ROOM, skipInliningFonts: withFonts ? undefined : true }));
   const corner = svg.querySelector(":scope > g")!;
   const [x, y] = /translate\(([-\d.e]+)[ ,]+([-\d.e]+)\)/.exec(corner.getAttribute("transform")!)!.slice(1).map(Number);
   corner.remove();
   svg.setAttribute("viewBox", `${x} ${y} ${size.width} ${size.height}`);
   svg.setAttribute("width", `${size.width}`);
   svg.setAttribute("height", `${size.height}`);
-  svg.querySelector("style.style-fonts")?.append(await arabicFontRules(elements));
+  if (withFonts) svg.querySelector("style.style-fonts")?.append(await arabicFontRules(elements));
   return svg;
 }
 
@@ -122,9 +139,8 @@ export async function cutOut(elements: readonly ExcalidrawElement[], files: Bina
  * The same part as a PNG, with `behind` below the shapes. Excalidraw draws
  * them, because an SVG used as a picture can appear before its fonts do.
  */
-export async function cutOutPicture(elements: readonly ExcalidrawElement[], files: BinaryFiles, size: PageSize, behind: SVGSVGElement | null): Promise<Uint8Array> {
-  const { x, y } = (await cutOut(elements, files, size)).viewBox.baseVal;
-  const scale = pictureScale(size);
+export async function cutOutPicture(elements: readonly ExcalidrawElement[], files: BinaryFiles, size: PageSize, behind: SVGSVGElement | null, scale = pictureScale(size)): Promise<Uint8Array<ArrayBuffer>> {
+  const { x, y } = (await cutOut(elements, files, size, false)).viewBox.baseVal;
   const picture = document.createElement("canvas");
   picture.width = Math.floor(size.width * scale);
   picture.height = Math.floor(size.height * scale);

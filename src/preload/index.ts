@@ -57,6 +57,7 @@ const bridge: FolioBridge = {
     readPageIfChanged: ask("vault:readPageIfChanged"),
     writePage: ask("vault:writePage"),
     addPage: ask("vault:addPage"),
+    deletedPages: ask("vault:deletedPages"),
     movePage: ask("vault:movePage"),
     changePage: ask("vault:changePage"),
     changeNotebook: ask("vault:changeNotebook"),

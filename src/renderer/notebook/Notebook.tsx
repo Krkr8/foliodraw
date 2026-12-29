@@ -1,6 +1,7 @@
 import { MainMenu } from "@excalidraw/excalidraw";
 import type { AppState, ExcalidrawImperativeAPI, NormalizedZoomValue } from "@excalidraw/excalidraw/types";
 import { useEffect, useRef, useState } from "react";
+import { byPosition } from "../../shared/positions";
 import { layout, slotAt, type Slot } from "../../shared/strip";
 import type { OpenDocument, PageChange, PageHead } from "../../shared/types";
 import { Board } from "../editor/Board";
@@ -8,6 +9,7 @@ import { onSaveAll, openPage, type Session } from "../editor/sessions";
 import { PaperIcon } from "../icons";
 import { Menu, type MenuEntry } from "../sidebar/Menu";
 import { keepInReach, placeOf, scrollTo, startAt, viewOf, type Look } from "./look";
+import { DeletedPages } from "./DeletedPages";
 import { attachDrop } from "./dropDrawing";
 import { notebookSource } from "./exportNotebook";
 import { NotebookDialog } from "./NotebookDialog";
@@ -48,10 +50,13 @@ export function Notebook({ path, opened, onNotice }: Props) {
   };
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
   const [showPaper, setShowPaper] = useState(false);
+  const [showDeleted, setShowDeleted] = useState(false);
   const [deleted, setDeleted] = useState<{ id: string; number: number } | null>(null);
 
   const numberOf = (pageId: string) => now.current.pages.findIndex(({ id }) => id === pageId) + 1;
 
+  /** Pages someone was told about. */
+  const told = useRef(new Set<string>());
   const load = async (pageId: string) => {
     const { session, recovered } = await openPage(now.current.path, docId, pageId);
     if (recovered) onNotice(`Page ${numberOf(pageId)} was damaged. You're seeing its last good version; the damaged file is still in the notebook's folder.`);
@@ -100,7 +105,9 @@ export function Notebook({ path, opened, onNotice }: Props) {
   };
 
   const look = async () => {
-    const { pages, document } = await vault.open(now.current.path);
+    const { pages: readable, unreadable, document } = await vault.open(now.current.path);
+    // A page that can't be read for a moment keeps its place.
+    const pages = [...readable, ...now.current.pages.filter(({ id }) => unreadable.includes(id))].sort(byPosition);
     if (JSON.stringify(document) !== JSON.stringify(now.current.document)) {
       now.current.document = document;
       drawPaper();
@@ -179,24 +186,57 @@ export function Notebook({ path, opened, onNotice }: Props) {
     return () => clearTimeout(timer);
   }, [deleted]);
 
-  const turn = (by: 1 | -1) => {
+  const turn = (by: 1 | -1, mayAdd = true) => {
     const { pages, page } = now.current;
     const next = pages[numberOf(page) - 1 + by];
     if (next) goTo(next.id);
-    else if (by === 1) void add(page);
+    else if (by === 1 && mayAdd) void add(page);
   };
+
+  /** Excalidraw would select everything on the canvas, also on the pages above and below that nobody sees. */
+  const selectPage = () => {
+    const { api, store } = board.current!;
+    const shapes = store.shapesOn(now.current.page).filter((element) => !element.locked && !(element.type === "text" && element.containerId));
+    const all = (ids: string[]) => Object.fromEntries(ids.map((id) => [id, true as const]));
+    api.updateScene({
+      appState: {
+        selectedElementIds: all(shapes.map(({ id }) => id)),
+        selectedGroupIds: all(shapes.flatMap(({ groupIds }) => groupIds.slice(-1))),
+        editingGroupId: null,
+        selectedLinearElement: null,
+        contextMenu: null,
+      },
+    });
+  };
+  useEffect(() => {
+    const onClick = (event: MouseEvent) => {
+      if (!board.current || !(event.target as Element).closest?.(".context-menu [data-testid=selectAll]")) return;
+      event.stopPropagation();
+      selectPage();
+    };
+    addEventListener("click", onClick, true);
+    return () => removeEventListener("click", onClick, true);
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !board.current) return;
+      if (event.altKey || event.shiftKey || !board.current) return;
       const target = event.target as HTMLElement;
       if (document.querySelector("dialog[open]") || target.closest("input:not([type=radio], [type=checkbox]), textarea, select, [contenteditable=true], nav, [role=menu]")) return;
       const state = board.current.api.getAppState();
       if (state.editingTextElement || state.openMenu || state.openPopup || state.openDialog || state.multiElement || state.newElement) return;
+      if (event.ctrlKey || event.metaKey) {
+        const letter = /^[a-z]$/i.test(event.key) ? event.key.toLowerCase() : event.code.slice(-1).toLowerCase(); // Arabic keyboards have other letters
+        if (letter === "a") selectPage();
+        else if (letter !== "f") return;
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
       const { side } = now.current.document.notebook!;
       const [back, on] = side.v === "left" ? ["ArrowLeft", "ArrowRight"] : ["ArrowRight", "ArrowLeft"];
       const canUseArrows = !Object.values(state.selectedElementIds).some(Boolean) && !target.closest("input, [role=radio]");
-      if (event.key === "PageDown" || (canUseArrows && event.key === on)) turn(1);
+      if (event.key === "PageDown" || (canUseArrows && event.key === on)) turn(1, !event.repeat);
       else if (event.key === "PageUp" || (canUseArrows && event.key === back)) turn(-1);
       else return;
       event.preventDefault();
@@ -216,6 +256,7 @@ export function Notebook({ path, opened, onNotice }: Props) {
       ...(at > 0 ? [{ label: "Move up", action: () => void move(page, idAt(at - 2)) }] : []),
       ...(at < pages.length - 1 ? [{ label: "Move down", action: () => void move(page, idAt(at + 1)) }] : []),
       { label: "Paper and margin…", action: () => setShowPaper(true) },
+      { label: "Deleted pages…", action: () => setShowDeleted(true) },
       ...(pages.length > 1 ? [{ label: "Delete page", danger: true, action: () => void remove(page) }] : []),
     ];
   };
@@ -227,7 +268,10 @@ export function Notebook({ path, opened, onNotice }: Props) {
       load,
       onLoaded() {
         drawPaper();
-        for (const id of store.failed) onNotice(`Page ${numberOf(id)} is damaged and there's no earlier version of it. Its file is still in the notebook's folder.`);
+        for (const id of store.failed) {
+          if (!told.current.has(id)) onNotice(`Page ${numberOf(id)} can't be read. Its file is still in the notebook's folder.`);
+          told.current.add(id);
+        }
       },
     });
     board.current = { api, store };
@@ -238,8 +282,9 @@ export function Notebook({ path, opened, onNotice }: Props) {
     const quietly = (action: Promise<unknown>) => void action.catch(() => {}); // the next change or save tries again
     const save = () => quietly(store.flush());
     const check = (paths?: string[]) => {
-      quietly(refresh());
-      for (const id of store.loaded()) if (!paths || paths.includes(`${now.current.path}/pages/${id}.json`)) quietly(store.session(id)!.check());
+      const isChanged = (id: string) => !paths || paths.includes(`${now.current.path}/pages/${id}.json`);
+      quietly(refresh().then(() => store.retry([...store.failed].filter(isChanged))));
+      for (const id of store.loaded()) if (isChanged(id)) quietly(store.session(id)!.check());
     };
     const onFocus = () => check();
     const forget = vault.onChange((paths) => paths.some((changed) => changed.startsWith(`${now.current.path}/`)) && check(paths));
@@ -300,6 +345,17 @@ export function Notebook({ path, opened, onNotice }: Props) {
           onNotebook={(changes) => void change(async () => (await vault.changeNotebook(now.current.path, changes), []), { wait: true })}
           onPage={(changes) => void change(async () => [await vault.changePage(now.current.path, now.current.page, changes)], { wait: true })}
           onClose={() => setShowPaper(false)}
+        />
+      )}
+      {showDeleted && (
+        <DeletedPages
+          path={now.current.path}
+          document={shown.document}
+          onBringBack={(pageId) => {
+            setShowDeleted(false);
+            void bringBack(pageId);
+          }}
+          onClose={() => setShowDeleted(false)}
         />
       )}
       {deleted && (

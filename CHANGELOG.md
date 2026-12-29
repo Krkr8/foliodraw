@@ -4,13 +4,14 @@
 
 Notebooks are here. PDFs to write on come next.
 
-- **Notebooks** with grid, lined, dotted or blank pages, in millimeters that are right when you print them. Add, move and delete pages, with undo. Notebooks with hundreds of pages open right away.
+- **Notebooks** with grid, lined, dotted or blank pages, in millimeters that are right when you print them. Add, move and delete pages, and bring deleted ones back at any time. Notebooks with hundreds of pages open right away.
 - **The margin on the left or right.** With the margin on the right, pages turn from right to left, as in an Arabic notebook. Changing the side or the paper never moves what you wrote.
 - **Export to PDF** for notebooks and whiteboards, with or without the paper. Text in it can be searched and copied.
 - Each page has its own version history.
+- **Fixed:** in SVG exports, right-aligned Arabic text was in the wrong place and frames didn't cut off what's outside them.
 - **Fixed:** if another program changed a whiteboard's file while it was open, a shape could disappear in rare cases.
 
-Older versions of FolioDraw can't open notebooks. Whiteboards stay as they are.
+If several computers use the same folder, update FolioDraw on all of them: 0.1 shows only the first page of a notebook. Whiteboards stay as they are.
 
 ## 0.1.1
 
