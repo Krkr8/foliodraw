@@ -1,0 +1,16 @@
+.paper {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+/* The same filter Excalidraw puts on its own canvas. */
+:root[data-theme="dark"] .paper {
+  filter: invert(93%) hue-rotate(180deg);
+}
+.notebook .excalidraw {
+  position: relative;
+}
+/* A notebook's empty page is no reason to look for its content elsewhere. */
+.notebook .scroll-back-to-content {
+  display: none;
+}

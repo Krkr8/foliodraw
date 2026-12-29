@@ -6,6 +6,7 @@ import { Board } from "../editor/Board";
 import { onSaveAll, openPage, type Session } from "../editor/sessions";
 import { keepInReach, placeOf, startAt, viewOf, type Look } from "./look";
 import { createPageStore, type PageStore } from "./pageStore";
+import { Paper, type PaperHandle } from "./Paper";
 import { lastPlace, rememberPlace } from "./places";
 
 interface Props {
@@ -23,8 +24,9 @@ export function Notebook({ path, opened, onNotice }: Props) {
   const { vault } = window.folio;
   const docId = opened.document.id;
   // Everything here is read and changed by events, when a render's values are out of date.
-  const now = useRef({ path, pages: opened.pages, page: opened.pages[0]!.id, look: null as Look | null });
+  const now = useRef({ path, pages: opened.pages, document: opened.document, page: opened.pages[0]!.id, look: null as Look | null });
   now.current.path = path;
+  const paper = useRef<PaperHandle>(null);
   const board = useRef<{ api: ExcalidrawImperativeAPI; store: PageStore<Session> } | null>(null);
   const [start] = useState(() => ({ elements: [], appState: { viewBackgroundColor: "transparent" } }));
 
@@ -34,6 +36,20 @@ export function Notebook({ path, opened, onNotice }: Props) {
     const { session, recovered } = await openPage(now.current.path, docId, pageId);
     if (recovered) onNotice(`Page ${numberOf(pageId)} was damaged. You're seeing its last good version; the damaged file is still in the notebook's folder.`);
     return session;
+  };
+
+  const drawPaper = () => {
+    const { look, pages, document } = now.current;
+    if (!look || !board.current) return;
+    const { store } = board.current;
+    const { side, paper: usual } = document.notebook!;
+    const own = new Map(pages.map(({ id, paper }) => [id, paper?.v]));
+    const loaded = new Set(store.loaded());
+    paper.current?.draw(store.slots, look, {
+      side: side.v,
+      paperOf: (id) => own.get(id) ?? usual.v,
+      noteOn: (id) => (store.failed.has(id) ? "This page can't be read." : store.tooMuch && !loaded.has(id) ? "Zoom in to see this page." : null),
+    });
   };
 
   /** Follows the window: loads pages, remembers the place, and keeps the pages in reach. */
@@ -51,6 +67,7 @@ export function Notebook({ path, opened, onNotice }: Props) {
     const view = viewOf(now.current.look);
     now.current.page = slotAt(slots, (view.top + view.bottom) / 2).id;
     rememberPlace(docId, placeOf(slots, now.current.page, now.current.look));
+    drawPaper();
     void store.show(view);
   };
 
@@ -63,7 +80,11 @@ export function Notebook({ path, opened, onNotice }: Props) {
 
   /** Something else may have added, moved or deleted pages. */
   const refresh = async () => {
-    const { pages } = await vault.open(now.current.path);
+    const { pages, document } = await vault.open(now.current.path);
+    if (JSON.stringify(document) !== JSON.stringify(now.current.document)) {
+      now.current.document = document;
+      drawPaper();
+    }
     if (pages.length && JSON.stringify(pages) !== JSON.stringify(now.current.pages)) await arrange(pages);
   };
 
@@ -73,6 +94,7 @@ export function Notebook({ path, opened, onNotice }: Props) {
       slots: layout(now.current.pages),
       load,
       onLoaded() {
+        drawPaper();
         for (const id of store.failed) onNotice(`Page ${numberOf(id)} is damaged and there's no earlier version of it. Its file is still in the notebook's folder.`);
       },
     });
@@ -105,6 +127,7 @@ export function Notebook({ path, opened, onNotice }: Props) {
     <Board
       start={start}
       hasBackground={false}
+      behind={<Paper ref={paper} />}
       name={() => now.current.path.split("/").at(-1)!.replace(/\.folio$/, "")}
       page={() => board.current?.store.session(now.current.page)}
       onReady={onReady}
