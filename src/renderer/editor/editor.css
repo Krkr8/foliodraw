@@ -31,3 +31,6 @@
 .recovered p {
   margin: 0;
 }
+.board {
+  height: 100%;
+}

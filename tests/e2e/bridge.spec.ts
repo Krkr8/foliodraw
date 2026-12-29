@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { DEFAULT_SETTINGS } from "../../src/shared/settings";
 import { launchApp, tempDir } from "./app";
 
 test("the page reaches the vault and gets readable errors", async () => {
@@ -26,6 +27,6 @@ test("settings are kept between starts, without the device id", async () => {
   await first.page.evaluate(() => window.folio.settings.set({ checkForUpdates: false }));
   await first.close();
   const second = await launchApp({ userData });
-  expect(await second.page.evaluate(() => window.folio.settings.get())).toEqual({ checkForUpdates: false });
+  expect(await second.page.evaluate(() => window.folio.settings.get())).toEqual({ ...DEFAULT_SETTINGS, checkForUpdates: false });
   await second.close();
 });
