@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1
+
+- If a drawing can't be saved while an update is about to restart FolioDraw, and you choose **Keep open**, the update is offered again. Before, the message stayed on "Restarting…", and the update was installed the next time you closed FolioDraw.
+
 ## 0.1.0
 
 The first version. Whiteboards work; notebook pages, PDFs and Google Drive come next.
