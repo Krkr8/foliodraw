@@ -4,6 +4,8 @@ import type { ExcalidrawImperativeAPI, ExcalidrawInitialDataState } from "@excal
 import { useEffect, useRef, useState } from "react";
 import { keepDeleted } from "../../shared/keepDeleted";
 import type { PageFile } from "../../shared/types";
+import { restoreVersion } from "../../shared/restoreVersion";
+import { HistoryDialog } from "../history/HistoryDialog";
 import { chooseTheme, currentTheme } from "../theme";
 import { ImageStore } from "./images";
 import { setOpenBoard } from "./openBoard";
@@ -19,10 +21,14 @@ const fingerprint = (elements: readonly ExcalidrawElement[], background: string)
 export function Whiteboard({ path }: { path: string }) {
   const { vault } = window.folio;
   const [page, setPage] = useState<PageFile | "missing" | null>(null);
+  const [recovered, setRecovered] = useState(false);
 
   useEffect(() => {
     vault.open(path).then(
-      ({ pages }) => setPage(pages[0] ?? "missing"),
+      ({ pages, recovered }) => {
+        setPage(pages[0] ?? "missing");
+        setRecovered(recovered);
+      },
       () => setPage("missing"),
     );
   }, []);
@@ -37,13 +43,24 @@ export function Whiteboard({ path }: { path: string }) {
         </div>
       </div>
     );
-  return <Board path={path} loaded={page} />;
+  return (
+    <>
+      <Board path={path} loaded={page} />
+      {recovered && (
+        <div className="recovered" role="status" aria-label="Recovered">
+          <p>This whiteboard's file was damaged. You're seeing its last good version; the damaged file is still in its folder.</p>
+          <button onClick={() => setRecovered(false)}>OK</button>
+        </div>
+      )}
+    </>
+  );
 }
 
 function Board({ path, loaded }: { path: string; loaded: PageFile }) {
   const { vault } = window.folio;
   const [state, setState] = useState<SaveState>("saved");
   const [api, setApi] = useState<ExcalidrawImperativeAPI | null>(null);
+  const [showHistory, setShowHistory] = useState(false);
   const current = useRef({ path, api });
   current.current = { path, api };
 
@@ -79,14 +96,27 @@ function Board({ path, loaded }: { path: string; loaded: PageFile }) {
       async changedOutside() {
         const { path, api } = current.current;
         if (!api) return;
-        const remote = (await vault.open(path)).pages.find((page) => page.folio.id === loaded.folio.id);
-        if (!remote) return;
+        const remote = await vault.readPage(path, loaded.folio.id);
         const files = await images.load(path, remote.elements, api.getFiles());
         // Read the canvas only now: it may have changed while the file was loading.
         const local = api.getSceneElementsIncludingDeleted();
         const merged = reconcileElements(local, restoreElements(remote.elements, null) as unknown as Remote, api.getAppState());
         api.addFiles(files);
         api.updateScene({ elements: merged, captureUpdate: CaptureUpdateAction.NEVER });
+      },
+      async restore(version: PageFile) {
+        const { path, api } = current.current;
+        if (!api) return;
+        // What's here now goes into the history first, so restoring can be undone there too.
+        await saver.flush();
+        await vault.recordVersion(path, loaded.folio.id);
+        api.addFiles(await images.load(path, version.elements, api.getFiles()));
+        api.updateScene({
+          elements: restoreVersion(api.getSceneElementsIncludingDeleted(), restoreElements(version.elements, null)),
+          appState: { viewBackgroundColor: version.appState.viewBackgroundColor },
+          captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+        });
+        await saver.flush();
       },
     };
   });
@@ -136,6 +166,7 @@ function Board({ path, loaded }: { path: string; loaded: PageFile }) {
         <MainMenu>
           <MainMenu.DefaultItems.SaveAsImage />
           <MainMenu.DefaultItems.SearchMenu />
+          <MainMenu.Item onSelect={() => setShowHistory(true)}>Version history</MainMenu.Item>
           <MainMenu.DefaultItems.Help />
           <MainMenu.DefaultItems.ClearCanvas />
           <MainMenu.Separator />
@@ -143,6 +174,14 @@ function Board({ path, loaded }: { path: string; loaded: PageFile }) {
           <MainMenu.DefaultItems.ChangeCanvasBackground />
         </MainMenu>
       </Excalidraw>
+      {showHistory && (
+        <HistoryDialog
+          pageId={loaded.folio.id}
+          loadImages={(version) => board.images.load(path, version.elements)}
+          onRestore={board.restore}
+          onClose={() => setShowHistory(false)}
+        />
+      )}
       {state === "failed" && (
         <p className="save-problem" role="alert">
           Couldn't save your last changes. Trying again…

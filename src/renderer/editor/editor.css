@@ -10,3 +10,24 @@
   color: var(--ui-surface);
   translate: -50%;
 }
+.recovered {
+  position: absolute;
+  z-index: 10;
+  bottom: 72px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: max-content;
+  max-width: min(520px, calc(100% - 32px));
+  box-sizing: border-box;
+  padding: 12px 16px;
+  border: 1px solid var(--ui-border);
+  border-radius: 10px;
+  background: var(--ui-surface);
+  box-shadow: 0 4px 20px rgb(0 0 0 / 0.15);
+  translate: -50%;
+}
+.recovered p {
+  margin: 0;
+}

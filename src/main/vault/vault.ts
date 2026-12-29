@@ -1,8 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import type { Asset, DocumentFile, OpenDocument, PageFile, TreeNode } from "../../shared/types";
+import { setTimeout as wait } from "node:timers/promises";
+import type { Asset, DocumentFile, OpenDocument, PageFile, TreeNode, Version } from "../../shared/types";
 import { renameWithRetry, writeAtomic } from "./atomicWrite";
+import { History } from "./history";
+import { checkId } from "./ids";
 import { BadName, checkName, DOCUMENT_ENDING, nameKey } from "./names";
 
 /** FolioDraw's own folder inside the vault. */
@@ -28,11 +31,6 @@ const inside = (folder: string, name: string) => (folder ? `${folder}/${name}` :
 
 const digest = (text: string) => createHash("sha256").update(text).digest("base64");
 
-function checkId(id: string): string {
-  if (!/^[\w-]{1,128}$/.test(id)) throw new Error("That isn't a valid id");
-  return id;
-}
-
 /** By position, then by id, so every device shows the same order. */
 function byPosition(a: PageFile, b: PageFile): number {
   const [p, q] = [a.folio.position.v, b.folio.position.v];
@@ -48,10 +46,15 @@ export class Vault {
   /** What each page held when we last saved it, to tell our own changes from others'. */
   private readonly written = new Map<string, string>();
 
+  private readonly history: History;
+
   constructor(
     readonly root: string,
     private readonly deviceId: string,
-  ) {}
+    private readonly now: () => number = Date.now,
+  ) {
+    this.history = new History(join(root, OWN_FOLDER, "history"), now);
+  }
 
   async tree(folder = ""): Promise<TreeNode[]> {
     const entries = await readdir(this.locateFolder(folder), { withFileTypes: true });
@@ -102,12 +105,39 @@ export class Vault {
     return path;
   }
 
+  /** Opens a document, and brings damaged pages back from their history. */
   async open(path: string): Promise<OpenDocument> {
-    const folder = join(this.locate(path), "pages");
     const document = await this.readDocument(path);
-    const files = (await readdir(folder)).filter((name) => /^[\w-]+\.json$/.test(name));
-    const pages = await Promise.all(files.map(async (name) => JSON.parse(await readFile(join(folder, name), "utf8")) as PageFile));
-    return { path, document, pages: pages.filter((page) => !page.folio.deleted.v).sort(byPosition) };
+    const names = await readdir(join(this.locate(path), "pages"));
+    let recovered = false;
+    const pages = await Promise.all(
+      names
+        .filter((name) => /^[\w-]+\.json$/.test(name))
+        .map(async (name) => {
+          const pageId = name.slice(0, -".json".length);
+          try {
+            return await this.readPage(path, pageId);
+          } catch {
+            // Another program may be in the middle of writing it.
+            await wait(300);
+            return this.readPage(path, pageId).catch(async (error) => {
+              const page = await this.recover(path, pageId);
+              if (!page) throw error;
+              recovered = true;
+              return page;
+            });
+          }
+        }),
+    );
+    await Promise.all(pages.map((page) => this.remember(() => this.history.record(page))));
+    return { path, document, pages: pages.filter((page) => !page.folio.deleted.v).sort(byPosition), recovered };
+  }
+
+  /** Reads one page as it is on disk. */
+  async readPage(docPath: string, pageId: string): Promise<PageFile> {
+    const page = JSON.parse(await readFile(this.locate(`${docPath}/pages/${checkId(pageId)}.json`), "utf8")) as PageFile;
+    if (page.folio?.id !== pageId || !Array.isArray(page.elements)) throw new Error("That isn't a FolioDraw page");
+    return page;
   }
 
   async writePage(docPath: string, page: PageFile): Promise<void> {
@@ -115,6 +145,25 @@ export class Vault {
     const text = JSON.stringify(page);
     this.written.set(path, digest(text));
     await writeAtomic(this.locate(path), text);
+    await this.remember(() => this.history.recordNowAndThen(page));
+  }
+
+  versions(pageId: string): Promise<Version[]> {
+    return this.history.list(pageId);
+  }
+
+  readVersion(pageId: string, id: string): Promise<PageFile> {
+    return this.history.read(pageId, id);
+  }
+
+  /** Records the page as it is on disk now, before something big changes. */
+  async recordVersion(docPath: string, pageId: string): Promise<void> {
+    await this.history.record(await this.readPage(docPath, pageId));
+  }
+
+  /** Clears out old versions. */
+  async tidy(): Promise<void> {
+    await this.remember(() => this.history.prune());
   }
 
   /** True if the page at this path is exactly what we last saved there. */
@@ -164,6 +213,28 @@ export class Vault {
     await stat(from);
     await mkdir(dirname(to), { recursive: true });
     await renameWithRetry(from, to);
+  }
+
+  /** Puts the newest recorded version in place of a damaged page, which is kept under another name. */
+  private async recover(docPath: string, pageId: string): Promise<PageFile | null> {
+    for (const { id } of await this.history.list(pageId)) {
+      const page = await this.history.read(pageId, id).catch(() => null);
+      if (!page) continue;
+      const file = this.locate(`${docPath}/pages/${pageId}.json`);
+      await rename(file, file.replace(/\.json$/, `.damaged-${this.now()}.json`));
+      await this.writePage(docPath, page);
+      return page;
+    }
+    return null;
+  }
+
+  /** History is a safety net: a problem with it must not stop the actual work. */
+  private async remember(action: () => Promise<void>): Promise<void> {
+    try {
+      await action();
+    } catch (error) {
+      console.warn("Version history:", (error as NodeJS.ErrnoException).code ?? (error as Error).name);
+    }
   }
 
   /** The real place of a path, which must be inside the vault and not hidden. */
