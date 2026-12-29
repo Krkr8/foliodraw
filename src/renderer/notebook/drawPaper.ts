@@ -1,6 +1,7 @@
 import { paperLines, type PaperLines } from "../../shared/paperLines";
 import type { Slot } from "../../shared/strip";
 import type { PaperStyle, Side } from "../../shared/types";
+import type { Picture } from "../pdf/pageImages";
 import type { Look } from "./look";
 
 /** Always the light colors: in the dark theme, CSS darkens this canvas the way Excalidraw darkens its own. */
@@ -9,6 +10,8 @@ export const PAPER_COLORS = { desk: "#ebebf0", page: "#ffffff", edge: "#d4d4de",
 export interface PaperLook {
   paperOf(pageId: string): PaperStyle;
   side: Side;
+  /** What there is so far of a PDF's page; null for pages with paper. */
+  picturesOf(pageId: string): readonly Picture[] | null;
   /** Something to say in place of what's on the page. */
   noteOn(pageId: string): string | null;
 }
@@ -48,6 +51,15 @@ export function drawPaper(context: CanvasRenderingContext2D, slots: readonly Slo
       context.font = `${14 * scale}px Assistant, system-ui, sans-serif`;
       context.textAlign = "center";
       context.fillText(note, (left + right) / 2, Math.min(bottom - 12 * scale, Math.max(top, 0) + 120 * scale), right - left - 16 * scale);
+      continue;
+    }
+    const pictures = look.picturesOf(slot.id);
+    if (pictures) {
+      for (const { image, scale, x, y, width, height } of pictures) {
+        // Pixel for pixel if it's as sharp as the screen; otherwise stretched until the sharp one is ready.
+        const by = Math.abs(unit / scale - 1) < 1e-4 ? 1 : unit / scale;
+        context.drawImage(image, left + x * by, top + y * by, width * by, height * by);
+      }
       continue;
     }
     const style = look.paperOf(slot.id);

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { _electron, type ElectronApplication, type Page } from "@playwright/test";
 import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import { Vault } from "../../src/main/vault/vault";
+import type { PageSize } from "../../src/shared/types";
 
 declare global {
   interface Window {
@@ -29,10 +30,10 @@ export async function createNotebook(vault: Vault, name: string, pages: number):
 /**
  * Starts the built app with its own data folder and waits until it can be used.
  * `screen` waits for that screen instead of a whiteboard. Without `userData`, it opens a new vault with one whiteboard, "Test",
- * or a notebook with that many pages.
+ * a notebook with that many pages, or a PDF.
  */
 export async function launchApp(
-  opts: { userData?: string; vault?: string; document?: string | null; notebook?: number; env?: Record<string, string>; args?: string[]; screen?: "broken" } = {},
+  opts: { userData?: string; vault?: string; document?: string | null; notebook?: number; pdf?: { bytes: Uint8Array; sizes: PageSize[] }; env?: Record<string, string>; args?: string[]; screen?: "broken" } = {},
 ): Promise<LaunchedApp> {
   const userData = opts.userData ?? (await tempDir());
   if (!opts.userData) {
@@ -40,6 +41,7 @@ export async function launchApp(
     const recent: string[] = [];
     const files = new Vault(vault, "test-device");
     if (opts.notebook) recent.push(await createNotebook(files, "Test", opts.notebook));
+    else if (opts.pdf) recent.push(await files.importPdf("", "Test", opts.pdf.bytes, opts.pdf.sizes));
     else if (opts.document !== null) recent.push(await files.createDocument("", opts.document ?? "Test"));
     await writeFile(join(userData, "settings.json"), JSON.stringify({ vault, recent }));
   }
