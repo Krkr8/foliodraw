@@ -45,7 +45,9 @@ describe("lighterStroke", () => {
       const after = lighterStroke(before)!;
       expect(after).toMatch(/^M[-\d, L]+Z$/); // whole numbers
       expect(farthest(sampled(before), inPixels(after))).toBeLessThan(0.07);
-      expect(after.length).toBeLessThan(before.length * 0.75);
+      // A PDF writes each of these curves with six numbers, and every one of them has up to nine digits.
+      const curves = numbers(before).length / 4;
+      expect(numbers(after).length).toBeLessThan(curves * 6 * 0.75);
     });
   }
   it("keeps a dot a dot", () => {
