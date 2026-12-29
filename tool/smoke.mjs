@@ -1,7 +1,7 @@
 // Starts a packaged app with temporary data and makes a whiteboard:
 //   node tool/smoke.mjs <executable>
 import { _electron } from "@playwright/test";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,6 +17,7 @@ if (process.platform === "linux" && !process.env.FOLIODRAW_HIDDEN && !process.en
 }
 
 const data = mkdtempSync(join(tmpdir(), "foliodraw-smoke-"));
+mkdirSync(join(data, "vault"));
 writeFileSync(join(data, "settings.json"), JSON.stringify({ vault: join(data, "vault") }));
 let app;
 try {

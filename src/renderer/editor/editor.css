@@ -1,0 +1,12 @@
+.save-problem {
+  position: absolute;
+  z-index: 10;
+  bottom: 72px;
+  left: 50%;
+  margin: 0;
+  padding: 10px 16px;
+  border-radius: 8px;
+  background: var(--ui-danger);
+  color: var(--ui-surface);
+  translate: -50%;
+}

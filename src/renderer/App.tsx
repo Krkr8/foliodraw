@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { TreeNode } from "../shared/types";
+import { saveOpenBoard } from "./editor/openBoard";
 import { Whiteboard } from "./editor/Whiteboard";
 import { Sidebar } from "./sidebar/Sidebar";
 import { UpdateBanner } from "./update/UpdateBanner";
@@ -8,10 +9,21 @@ import { Welcome } from "./Welcome";
 const has = (nodes: TreeNode[], path: string): boolean => nodes.some((node) => node.path === path || (node.type === "folder" && has(node.children, path)));
 
 export function App() {
+  return (
+    <>
+      <Workspace />
+      <UpdateBanner />
+    </>
+  );
+}
+
+function Workspace() {
   const { vault } = window.folio;
   const [root, setRoot] = useState<string | null>(); // undefined while loading
   const [nodes, setNodes] = useState<TreeNode[]>([]);
   const [openPath, setOpenPath] = useState<string | null>(null);
+  // Stays the same when the open document is renamed, so it doesn't start over.
+  const [openKey, setOpenKey] = useState(0);
   const [newWhiteboard, setNewWhiteboard] = useState(0);
 
   const load = useCallback(async () => {
@@ -27,8 +39,11 @@ export function App() {
 
   useEffect(() => void load(), []);
   useEffect(() => vault.onChange(() => void refresh()), []);
+  useEffect(() => window.folio.onBeforeClose(saveOpenBoard), []);
 
   const open = (path: string | null) => {
+    if (path === openPath) return;
+    setOpenKey(openKey + 1);
     setOpenPath(path);
     void vault.opened(path);
   };
@@ -50,7 +65,7 @@ export function App() {
       />
       {openPath ? (
         <main className="editor">
-          <Whiteboard key={openPath} />
+          <Whiteboard key={openKey} path={openPath} />
         </main>
       ) : (
         <main className="screen" data-screen="empty">
@@ -65,7 +80,6 @@ export function App() {
           </div>
         </main>
       )}
-      <UpdateBanner />
     </div>
   );
 }

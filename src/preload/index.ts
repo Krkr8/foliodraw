@@ -21,12 +21,21 @@ const listen =
 const bridge: FolioBridge = {
   isTest: process.env.FOLIODRAW_TEST === "1",
   version: ask("version"),
+  onBeforeClose: (save) =>
+    listen<void>("window:before-close")(() => {
+      save().then(
+        () => ipcRenderer.send("window:saved", true),
+        () => ipcRenderer.send("window:saved", false),
+      );
+    }),
   settings: {
     get: ask("settings:get"),
     set: ask("settings:set"),
   },
   vault: {
     root: ask("vault:root"),
+    missing: ask("vault:missing"),
+    find: ask("vault:find"),
     suggested: ask("vault:suggested"),
     pick: ask("vault:pick"),
     use: ask("vault:use"),

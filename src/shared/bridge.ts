@@ -10,6 +10,8 @@ export interface FolioBridge {
   /** True only in the end-to-end tests. */
   isTest: boolean;
   version(): Promise<string>;
+  /** Runs before the window closes. If it fails or takes long, the user is asked what to do. */
+  onBeforeClose(save: () => Promise<void>): Unsubscribe;
   settings: {
     get(): Promise<Settings>;
     set(changes: Partial<Settings>): Promise<Settings>;
@@ -18,6 +20,10 @@ export interface FolioBridge {
   vault: {
     /** The folder in use, or null before one is chosen. */
     root(): Promise<string | null>;
+    /** The chosen folder if it isn't there right now, for example on an unplugged drive. */
+    missing(): Promise<string | null>;
+    /** Looks for the chosen folder again; true if it's there. */
+    find(): Promise<boolean>;
     /** A good place for a first vault. */
     suggested(): Promise<string>;
     /** Asks for a folder; null if the user changes their mind. */

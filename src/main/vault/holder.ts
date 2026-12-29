@@ -16,8 +16,19 @@ export class VaultHolder {
     private readonly settings: SettingsStore,
     private readonly changed: (paths: string[]) => void,
   ) {
-    const { vault } = settings.get();
+    this.find();
+  }
+
+  /** The chosen folder, if it isn't there, for example on an unplugged drive. */
+  get missing(): string | null {
+    return this.vault ? null : (this.settings.get().vault ?? null);
+  }
+
+  /** Uses the chosen folder if it's there. */
+  find(): boolean {
+    const { vault } = this.settings.get();
     if (vault && existsSync(vault)) this.start(vault);
+    return !!this.vault;
   }
 
   get root(): string | null {

@@ -20,6 +20,20 @@ test("the first start asks for a folder", async () => {
   await close();
 });
 
+test("says so when the vault's folder is gone, and finds it again", async () => {
+  const userData = await tempDir();
+  const vault = join(await tempDir(), "Drive", "My vault");
+  await writeFile(join(userData, "settings.json"), JSON.stringify({ vault }));
+  const { page, close } = await launchApp({ userData });
+  await expect(page.getByRole("heading")).toHaveText("Your vault isn't there");
+  await expect(page.getByText(vault)).toBeVisible();
+  await mkdir(vault, { recursive: true });
+  await page.getByRole("button", { name: "Look again" }).click();
+  await expect(page.getByRole("tree")).toBeVisible();
+  expect(await page.evaluate(() => window.folio.vault.root())).toBe(vault);
+  await close();
+});
+
 test("another folder can be chosen", async () => {
   const userData = await tempDir();
   await writeFile(join(userData, "settings.json"), "{}");
