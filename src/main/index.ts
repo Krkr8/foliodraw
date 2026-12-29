@@ -19,7 +19,7 @@ if (process.env.FOLIODRAW_TEST) {
 
 let window: BrowserWindow | null = null;
 
-function createWindow() {
+function createWindow(onKeptOpen: () => void) {
   const stateFile = join(app.getPath("userData"), "window.json");
   const { bounds, maximized } = loadWindowState(stateFile);
   window = new BrowserWindow({
@@ -40,7 +40,7 @@ function createWindow() {
   if (maximized) window.maximize();
   window.once("ready-to-show", () => window?.show());
   window.on("close", () => window && saveWindowState(stateFile, window));
-  guardClose(window);
+  guardClose(window, onKeptOpen);
   window.on("closed", () => (window = null));
 
   const { webContents } = window;
@@ -77,7 +77,7 @@ if (!app.requestSingleInstanceLock()) {
     const vaults = new VaultHolder(settings, (paths) => window?.webContents.send("vault:changed", paths));
     const library = new LibraryStore(join(app.getPath("userData"), "library.json"));
     registerIpc({ settings, library, updater, vaults });
-    createWindow();
+    createWindow(() => updater.keptOpen());
     updater.start();
     // Lets tool/test-update.mjs see which version came back after an update.
     if (process.env.FOLIODRAW_TEST) writeFileSync(join(app.getPath("userData"), "running.txt"), `${app.getVersion()} ${process.pid}`);

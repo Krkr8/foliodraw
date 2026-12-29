@@ -2,8 +2,8 @@ import { app, dialog, ipcMain, type BrowserWindow } from "electron";
 
 const WAIT_MS = 5000;
 
-/** Lets the interface save before its window closes, and asks if that doesn't work. */
-export function guardClose(window: BrowserWindow) {
+/** Lets the interface save before its window closes, and asks if that doesn't work. `onKeptOpen` runs if the user stays. */
+export function guardClose(window: BrowserWindow, onKeptOpen: () => void) {
   let mayClose = false;
   let asking = false;
   let quitting = false;
@@ -40,6 +40,7 @@ export function guardClose(window: BrowserWindow) {
       if (response === 0) {
         asking = false;
         quitting = false;
+        onKeptOpen();
         return;
       }
     }

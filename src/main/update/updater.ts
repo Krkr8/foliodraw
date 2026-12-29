@@ -53,6 +53,7 @@ function startAfterExit(executable: string) {
 export class Updater {
   private status: UpdateStatus = { state: "none", kind: installKind() };
   private update: Update | null = null;
+  private forgetRestart = () => {};
 
   constructor(
     private readonly enabled: () => boolean,
@@ -125,10 +126,12 @@ export class Updater {
       if (kind === "appimage") await installAppImage(file, appImage);
       this.set({ state: "restarting", ...about });
       // Only once the app has really quit: work may still need saving.
-      app.once("quit", () => {
+      const restart = () => {
         if (kind === "windows") spawn(file, ["--updated", "/S", "--force-run"], { detached: true, stdio: "ignore" }).unref();
         else startAfterExit(kind === "appimage" ? appImage : join(installDir, "foliodraw.sh"));
-      });
+      };
+      app.once("quit", restart);
+      this.forgetRestart = () => app.off("quit", restart);
       app.quit();
     } catch (error) {
       await rm(file, { force: true }).catch(() => {});
@@ -136,6 +139,14 @@ export class Updater {
       const reason = error instanceof UpdateRejected ? "The download didn't pass the safety check." : "The download or installation didn't work.";
       this.set({ state: "failed", error: `${reason} Nothing was changed.`, ...about });
     }
+  }
+
+  /** The user kept the window open because something couldn't be saved: offers the update again, for later. */
+  keptOpen() {
+    if (this.status.state !== "restarting") return;
+    this.forgetRestart();
+    const { version, notes } = this.status;
+    this.set({ state: "available", ...(version !== undefined && { version }), ...(notes !== undefined && { notes }) });
   }
 
   private set(status: Omit<UpdateStatus, "kind">) {
