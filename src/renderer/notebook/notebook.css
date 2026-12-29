@@ -14,3 +14,120 @@
 .notebook .scroll-back-to-content {
   display: none;
 }
+.page-bar {
+  position: absolute;
+  z-index: 4;
+  bottom: 16px;
+  left: 50%;
+  display: flex;
+  align-items: center;
+  padding: 2px;
+  border: 1px solid var(--ui-border);
+  border-radius: 10px;
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  translate: -50%;
+  user-select: none;
+}
+/* Excalidraw moves its toolbar to the bottom when there's little room. */
+@container (max-width: 729px) {
+  .page-bar {
+    bottom: 76px;
+  }
+  .recovered {
+    bottom: 136px;
+  }
+}
+.page-bar button {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+}
+.page-bar button:disabled {
+  color: var(--ui-muted);
+  opacity: 0.45;
+  cursor: default;
+}
+.page-bar .turn-left svg {
+  rotate: 180deg;
+}
+.page-number {
+  display: flex;
+  align-items: center;
+  padding-inline: 4px 10px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.page-number input {
+  width: 44px;
+  height: 40px;
+  box-sizing: border-box;
+  padding: 0 4px 0 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: end;
+}
+.page-number input:hover {
+  background: var(--ui-hover);
+}
+.page-number span {
+  color: var(--ui-muted);
+}
+.papers {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+}
+.papers legend,
+.notebook-settings .choices legend {
+  padding: 0 0 8px;
+  font-weight: 600;
+}
+.papers label {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  cursor: pointer;
+}
+.papers span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+}
+.papers svg {
+  display: block;
+  width: 100%;
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+}
+.papers label:has(:checked) svg {
+  border-color: var(--ui-accent);
+  box-shadow: 0 0 0 1px var(--ui-accent);
+}
+.papers path {
+  stroke: var(--ui-muted);
+  stroke-width: 1;
+  opacity: 0.5;
+}
+.papers circle {
+  fill: var(--ui-muted);
+}
+.notebook-settings .setting-row {
+  min-height: 48px;
+}
+.notebook-settings select {
+  min-height: 40px;
+  padding: 0 10px;
+  border: 1px solid var(--ui-border);
+  border-radius: 8px;
+  background: var(--ui-surface);
+  color: inherit;
+  font: inherit;
+}

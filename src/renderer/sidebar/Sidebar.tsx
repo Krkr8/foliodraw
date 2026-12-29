@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useState } from "react";
-import type { FolderNode, TreeNode } from "../../shared/types";
+import type { DocumentKind, FolderNode, TreeNode } from "../../shared/types";
 import { Dialog } from "../Dialog";
 import { dropSessions, saveAll } from "../editor/sessions";
-import { FilesIcon, NewFolderIcon, NewWhiteboardIcon, SearchIcon, SettingsIcon } from "../icons";
+import { FilesIcon, NewFolderIcon, NewNotebookIcon, NewWhiteboardIcon, SearchIcon, SettingsIcon } from "../icons";
 import { useStored } from "../stored";
 import { Menu, type MenuEntry } from "./Menu";
 import { Picker } from "./Picker";
@@ -20,15 +20,15 @@ interface Props {
   onChanged(): Promise<void>;
   /** Moves or renames; follows the open document. */
   onRelocate(from: string, to: string): void;
-  /** Goes up when something outside asks for a new whiteboard. */
-  newWhiteboard: number;
+  /** Set when something outside asks for a new document; `times` goes up with each. */
+  wanted: { kind: DocumentKind; times: number } | null;
   onSettings(): void;
 }
 
 const parentOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
 const all = (nodes: TreeNode[]): TreeNode[] => nodes.flatMap((node) => [node, ...(node.type === "folder" ? all(node.children) : [])]);
 
-export function Sidebar({ vaultName, nodes, openPath, openKey, onOpen, onChanged, onRelocate, newWhiteboard, onSettings }: Props) {
+export function Sidebar({ vaultName, nodes, openPath, openKey, onOpen, onChanged, onRelocate, wanted, onSettings }: Props) {
   const { vault } = window.folio;
   const [shown, setShown] = useStored("sidebar", true);
   const [open, setOpen] = useStored<string[]>("expanded", []);
@@ -54,7 +54,7 @@ export function Sidebar({ vaultName, nodes, openPath, openKey, onOpen, onChanged
     await onChanged();
   };
 
-  const startNew = (kind: "folder" | "document", parent = "") => {
+  const startNew = (kind: "folder" | DocumentKind, parent = "") => {
     setShown(true);
     if (parent) expand(parent);
     setEditing({ type: "new", kind, parent });
@@ -62,8 +62,8 @@ export function Sidebar({ vaultName, nodes, openPath, openKey, onOpen, onChanged
   const quickOpen = async () => setPicker({ type: "open", recent: await vault.recent() });
 
   useEffect(() => {
-    if (newWhiteboard > 0) startNew("document");
-  }, [newWhiteboard]);
+    if (wanted) startNew(wanted.kind);
+  }, [wanted]);
 
   // The open document is always visible in the tree.
   useEffect(() => {
@@ -73,9 +73,9 @@ export function Sidebar({ vaultName, nodes, openPath, openKey, onOpen, onChanged
   // A layout effect: shortcuts work from the moment the sidebar can be seen.
   useLayoutEffect(() => {
     const shortcuts = (event: KeyboardEvent) => {
-      if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey || document.querySelector("dialog[open]")) return;
-      if (event.code === "KeyN") startNew("document");
-      else if (event.code === "KeyP") void quickOpen();
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || document.querySelector("dialog[open]")) return;
+      if (event.code === "KeyN") startNew(event.shiftKey ? "notebook" : "whiteboard");
+      else if (event.code === "KeyP" && !event.shiftKey) void quickOpen();
       else return;
       event.preventDefault();
       event.stopPropagation();
@@ -97,7 +97,7 @@ export function Sidebar({ vaultName, nodes, openPath, openKey, onOpen, onChanged
       await onChanged();
     } else {
       const before = openKey();
-      const path = await vault.createDocument(editing.parent, name);
+      const path = await vault.createDocument(editing.parent, name, editing.kind);
       await onChanged();
       // Leaving the name by picking another document means that one.
       if (openKey() === before) onOpen(path);
@@ -116,7 +116,8 @@ export function Sidebar({ vaultName, nodes, openPath, openKey, onOpen, onChanged
   const entries = (node: TreeNode | null): MenuEntry[] => {
     const inFolder = node?.type === "folder" ? node.path : node ? parentOf(node.path) : "";
     return [
-      { label: "New whiteboard", action: () => startNew("document", inFolder) },
+      { label: "New whiteboard", action: () => startNew("whiteboard", inFolder) },
+      { label: "New notebook", action: () => startNew("notebook", inFolder) },
       { label: "New folder", action: () => startNew("folder", inFolder) },
       ...(node
         ? [
@@ -161,8 +162,11 @@ export function Sidebar({ vaultName, nodes, openPath, openKey, onOpen, onChanged
             <strong title={vaultName}>
               <bdi>{vaultName}</bdi>
             </strong>
-            <button aria-label="New whiteboard" title="New whiteboard (Ctrl+N)" onClick={() => startNew("document")}>
+            <button aria-label="New whiteboard" title="New whiteboard (Ctrl+N)" onClick={() => startNew("whiteboard")}>
               <NewWhiteboardIcon />
+            </button>
+            <button aria-label="New notebook" title="New notebook (Ctrl+Shift+N)" onClick={() => startNew("notebook")}>
+              <NewNotebookIcon />
             </button>
             <button aria-label="New folder" title="New folder" onClick={() => startNew("folder")}>
               <NewFolderIcon />
@@ -190,7 +194,7 @@ export function Sidebar({ vaultName, nodes, openPath, openKey, onOpen, onChanged
         </div>
       )}
       {menu && <Menu at={menu.at} entries={entries(menu.node)} onClose={() => setMenu(null)} />}
-      {picker?.type === "open" && <Picker label="Open a whiteboard" items={openItems(picker.recent)} limit={10} onPick={onOpen} onClose={() => setPicker(null)} />}
+      {picker?.type === "open" && <Picker label="Open quickly" items={openItems(picker.recent)} limit={10} onPick={onOpen} onClose={() => setPicker(null)} />}
       {picker?.type === "move" && (
         <Picker label={`Move ${picker.node.name} to`} items={folderItems(picker.node)} limit={Infinity} onPick={(folder) => void move(picker.node.path, folder)} onClose={() => setPicker(null)} />
       )}

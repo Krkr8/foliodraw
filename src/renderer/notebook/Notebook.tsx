@@ -1,10 +1,15 @@
+import { MainMenu } from "@excalidraw/excalidraw";
 import type { AppState, ExcalidrawImperativeAPI, NormalizedZoomValue } from "@excalidraw/excalidraw/types";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { layout, slotAt } from "../../shared/strip";
-import type { OpenDocument, PageHead } from "../../shared/types";
+import type { OpenDocument, PageChange, PageHead } from "../../shared/types";
 import { Board } from "../editor/Board";
 import { onSaveAll, openPage, type Session } from "../editor/sessions";
-import { keepInReach, placeOf, startAt, viewOf, type Look } from "./look";
+import { PaperIcon } from "../icons";
+import { Menu, type MenuEntry } from "../sidebar/Menu";
+import { keepInReach, placeOf, scrollTo, startAt, viewOf, type Look } from "./look";
+import { NotebookDialog } from "./NotebookDialog";
+import { PageBar } from "./PageBar";
 import { createPageStore, type PageStore } from "./pageStore";
 import { Paper, type PaperHandle } from "./Paper";
 import { lastPlace, rememberPlace } from "./places";
@@ -19,6 +24,9 @@ interface Props {
 const lookOf = ({ scrollX, scrollY, zoom, width, height }: AppState): Look => ({ scrollX, scrollY, zoom: zoom.value, width, height });
 const sameLook = (a: Look, b: Look) => (Object.keys(a) as (keyof Look)[]).every((key) => a[key] === b[key]);
 
+const TURN_MS = 180;
+const UNDO_MS = 10_000;
+
 /** A notebook: its pages below each other on one canvas. */
 export function Notebook({ path, opened, onNotice }: Props) {
   const { vault } = window.folio;
@@ -29,6 +37,16 @@ export function Notebook({ path, opened, onNotice }: Props) {
   const paper = useRef<PaperHandle>(null);
   const board = useRef<{ api: ExcalidrawImperativeAPI; store: PageStore<Session> } | null>(null);
   const [start] = useState(() => ({ elements: [], appState: { viewBackgroundColor: "transparent" } }));
+
+  /** What the controls show. */
+  const [shown, setShown] = useState({ page: now.current.page, pages: opened.pages, document: opened.document });
+  const updateControls = () => {
+    const { page, pages, document } = now.current;
+    setShown((shown) => (shown.page === page && shown.pages === pages && shown.document === document ? shown : { page, pages, document }));
+  };
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
+  const [showPaper, setShowPaper] = useState(false);
+  const [deleted, setDeleted] = useState<{ id: string; number: number } | null>(null);
 
   const numberOf = (pageId: string) => now.current.pages.findIndex(({ id }) => id === pageId) + 1;
 
@@ -68,6 +86,7 @@ export function Notebook({ path, opened, onNotice }: Props) {
     now.current.page = slotAt(slots, (view.top + view.bottom) / 2).id;
     rememberPlace(docId, placeOf(slots, now.current.page, now.current.look));
     drawPaper();
+    updateControls();
     void store.show(view);
   };
 
@@ -78,14 +97,125 @@ export function Notebook({ path, opened, onNotice }: Props) {
     if (board.current) looked(board.current.api.getAppState());
   };
 
-  /** Something else may have added, moved or deleted pages. */
-  const refresh = async () => {
+  const look = async () => {
     const { pages, document } = await vault.open(now.current.path);
     if (JSON.stringify(document) !== JSON.stringify(now.current.document)) {
       now.current.document = document;
       drawPaper();
+      updateControls();
     }
     if (pages.length && JSON.stringify(pages) !== JSON.stringify(now.current.pages)) await arrange(pages);
+  };
+
+  const looking = useRef(Promise.resolve());
+  /** Something else may have added, moved or deleted pages. One look at a time, so an older one never comes last. */
+  const refresh = () => (looking.current = looking.current.catch(() => {}).then(look));
+
+  // --- Turning and changing pages ---
+
+  const turning = useRef(0);
+  /** Scrolls to a page, quickly enough to be no delay and slowly enough to see where it went. */
+  const goTo = (pageId: string) => {
+    if (!board.current) return;
+    const { api, store } = board.current;
+    const slot = store.slots.find(({ id }) => id === pageId);
+    if (!slot) return;
+    cancelAnimationFrame(turning.current);
+    const { scrollY: from } = api.getAppState();
+    const to = scrollTo(slot, lookOf(api.getAppState()));
+    const isFar = Math.abs(to - from) > 2 * slot.height;
+    const start = performance.now();
+    const step = (time: number) => {
+      const part = isFar || matchMedia("(prefers-reduced-motion: reduce)").matches ? 1 : Math.min(1, Math.max(0, (time - start) / TURN_MS));
+      api.updateScene({ appState: { scrollY: to + (from - to) * (1 - part) ** 3 } });
+      if (part < 1) turning.current = requestAnimationFrame(step);
+    };
+    step(start);
+  };
+
+  const busy = useRef(false);
+  /** Changes pages in the vault, then shows the result. One at a time: a second tap on the same button isn't a second page. */
+  const change = async (action: () => Promise<PageChange[]>, { wait = false } = {}) => {
+    while (wait && busy.current) await new Promise((done) => setTimeout(done, 20));
+    if (busy.current || !board.current) return [];
+    busy.current = true;
+    try {
+      const { store } = board.current;
+      const changes = await action();
+      for (const each of changes) store.session(each.head.id)?.headChanged(each);
+      await refresh();
+      return changes;
+    } catch {
+      setShowPaper(false); // it shows what was chosen, not what was saved
+      onNotice("That couldn't be saved. Is the notebook still in its folder, and may FolioDraw write there?");
+      return [];
+    } finally {
+      busy.current = false;
+    }
+  };
+  const add = async (after: string | null) => {
+    const [added] = await change(() => vault.addPage(now.current.path, after));
+    if (added) goTo(added.head.id);
+  };
+  const move = async (pageId: string, after: string | null) => {
+    await change(() => vault.movePage(now.current.path, pageId, after));
+    goTo(pageId);
+  };
+  const remove = async (pageId: string) => {
+    const number = numberOf(pageId);
+    const [gone] = await change(async () => [await vault.changePage(now.current.path, pageId, { deleted: true })]);
+    if (gone) setDeleted({ id: pageId, number });
+  };
+  const bringBack = async (pageId: string) => {
+    setDeleted(null);
+    await change(async () => [await vault.changePage(now.current.path, pageId, { deleted: false })]);
+    goTo(pageId);
+  };
+  useEffect(() => {
+    if (!deleted) return;
+    const timer = setTimeout(() => setDeleted(null), UNDO_MS);
+    return () => clearTimeout(timer);
+  }, [deleted]);
+
+  const turn = (by: 1 | -1) => {
+    const { pages, page } = now.current;
+    const next = pages[numberOf(page) - 1 + by];
+    if (next) goTo(next.id);
+    else if (by === 1) void add(page);
+  };
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || !board.current) return;
+      const target = event.target as HTMLElement;
+      if (document.querySelector("dialog[open]") || target.closest("input:not([type=radio], [type=checkbox]), textarea, select, [contenteditable=true], nav, [role=menu]")) return;
+      const state = board.current.api.getAppState();
+      if (state.editingTextElement || state.openMenu || state.openPopup || state.openDialog || state.multiElement || state.newElement) return;
+      const { side } = now.current.document.notebook!;
+      const [back, on] = side.v === "left" ? ["ArrowLeft", "ArrowRight"] : ["ArrowRight", "ArrowLeft"];
+      const canUseArrows = !Object.values(state.selectedElementIds).some(Boolean) && !target.closest("input, [role=radio]");
+      if (event.key === "PageDown" || (canUseArrows && event.key === on)) turn(1);
+      else if (event.key === "PageUp" || (canUseArrows && event.key === back)) turn(-1);
+      else return;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    addEventListener("keydown", onKeyDown, true);
+    return () => removeEventListener("keydown", onKeyDown, true);
+  }, []);
+
+  const entries = (): MenuEntry[] => {
+    const { page, pages } = now.current;
+    const at = pages.findIndex(({ id }) => id === page);
+    const idAt = (index: number) => pages[index]?.id ?? null;
+    return [
+      { label: "Add page before", action: () => void add(idAt(at - 1)) },
+      { label: "Add page after", action: () => void add(page) },
+      ...(at > 0 ? [{ label: "Move up", action: () => void move(page, idAt(at - 2)) }] : []),
+      ...(at < pages.length - 1 ? [{ label: "Move down", action: () => void move(page, idAt(at + 1)) }] : []),
+      { label: "Paper and margin…", action: () => setShowPaper(true) },
+      ...(pages.length > 1 ? [{ label: "Delete page", danger: true, action: () => void remove(page) }] : []),
+    ];
   };
 
   const onReady = (api: ExcalidrawImperativeAPI) => {
@@ -118,6 +248,7 @@ export function Notebook({ path, opened, onNotice }: Props) {
       removeEventListener("focus", onFocus);
       forget();
       stop();
+      cancelAnimationFrame(turning.current);
       store.close();
       board.current = null;
     };
@@ -128,12 +259,43 @@ export function Notebook({ path, opened, onNotice }: Props) {
       start={start}
       hasBackground={false}
       behind={<Paper ref={paper} />}
+      menu={
+        <MainMenu.Item icon={<PaperIcon />} onSelect={() => setShowPaper(true)}>
+          Paper and margin…
+        </MainMenu.Item>
+      }
       name={() => now.current.path.split("/").at(-1)!.replace(/\.folio$/, "")}
       page={() => board.current?.store.session(now.current.page)}
       onReady={onReady}
       onChange={(elements, state) => {
         if (board.current?.store.changed(elements, state)) looked(state);
       }}
-    />
+    >
+      <PageBar
+        number={shown.pages.findIndex(({ id }) => id === shown.page) + 1}
+        count={shown.pages.length}
+        side={shown.document.notebook!.side.v}
+        onTurn={turn}
+        onGo={(number) => goTo(now.current.pages[number - 1]!.id)}
+        onMenu={setMenuAt}
+      />
+      {menuAt && <Menu at={menuAt} above entries={entries()} onClose={() => setMenuAt(null)} />}
+      {showPaper && (
+        <NotebookDialog
+          settings={shown.document.notebook!}
+          page={shown.pages.find(({ id }) => id === shown.page)!}
+          number={shown.pages.findIndex(({ id }) => id === shown.page) + 1}
+          onNotebook={(changes) => void change(async () => (await vault.changeNotebook(now.current.path, changes), []), { wait: true })}
+          onPage={(changes) => void change(async () => [await vault.changePage(now.current.path, now.current.page, changes)], { wait: true })}
+          onClose={() => setShowPaper(false)}
+        />
+      )}
+      {deleted && (
+        <div className="recovered deleted" role="status" aria-label="Deleted">
+          <p>Page {deleted.number} was deleted.</p>
+          <button onClick={() => void bringBack(deleted.id)}>Undo</button>
+        </div>
+      )}
+    </Board>
   );
 }

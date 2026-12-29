@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
-import { keepInReach, startAt } from "../../src/renderer/notebook/look";
-import { layout } from "../../src/shared/strip";
+import { keepInReach, scrollTo, startAt, viewOf } from "../../src/renderer/notebook/look";
+import { layout, slotAt } from "../../src/shared/strip";
 import type { PageHead } from "../../src/shared/types";
 
 const head = (id: string): PageHead => ({ format: 1, id, docId: "d", position: { v: id, n: 1, d: "a" }, deleted: { v: false, n: 1, d: "a" } });
@@ -32,4 +32,14 @@ it("never lets the pages get out of reach", () => {
   // Zoomed in, both edges can be reached.
   expect(at(5000, 0, 3).scrollX * 3).toBeGreaterThanOrEqual(397 * 3);
   expect(1200 - at(-5000, 0, 3).scrollX * 3).toBeGreaterThanOrEqual(397 * 3);
+});
+
+it("shows every page in the middle, also when zoomed out", () => {
+  for (const zoom of [0.2, 0.4, 1, 3])
+    for (const slot of slots) {
+      const scrollX = 600 / zoom;
+      const look = { ...window, zoom, ...keepInReach(slots, { ...window, zoom, scrollX, scrollY: scrollTo(slot, { ...window, zoom }) }) };
+      const { top, bottom } = viewOf(look);
+      expect(slotAt(slots, (top + bottom) / 2).id, `${zoom}`).toBe(slot.id);
+    }
 });

@@ -10,6 +10,12 @@ const icon = (shape: ReactNode) => () => (
 export const FilesIcon = icon(<><rect x="4" y="4.5" width="16" height="15" rx="2.5" /><path d="M9.5 4.5v15" /></>);
 export const SearchIcon = icon(<><circle cx="11" cy="11" r="6" /><path d="m19.5 19.5-4.2-4.2" /></>);
 export const NewWhiteboardIcon = icon(<><path d="M19 12.5V7a2.5 2.5 0 0 0-2.5-2.5h-9A2.5 2.5 0 0 0 5 7v10a2.5 2.5 0 0 0 2.5 2.5H12" /><path d="M18 16v6M15 19h6" /></>);
+export const NewNotebookIcon = icon(<><path d="M19 12.5V6a1.5 1.5 0 0 0-1.5-1.5h-10A1.5 1.5 0 0 0 6 6v12a1.5 1.5 0 0 0 1.5 1.5H12" /><path d="M4 8.5h4M4 12h4M4 15.5h4" /><path d="M18 16v6M15 19h6" /></>);
+export const WhiteboardIcon = icon(<><rect x="4" y="5" width="16" height="14" rx="2.5" /><path d="M8 14.5c1.5-4 3-4 4-1.5s2.5 2 4-2.5" /></>);
+export const NotebookIcon = icon(<><rect x="6" y="4" width="13" height="16" rx="1.5" /><path d="M4 8.5h4M4 12h4M4 15.5h4" /></>);
+export const PlusIcon = icon(<path d="M12 5.5v13M5.5 12h13" />);
+export const MoreIcon = icon(<path d="M6 12h.01M12 12h.01M18 12h.01" strokeWidth="2.6" />);
+export const PaperIcon = icon(<><rect x="5" y="4" width="14" height="16" rx="1.5" /><path d="M9 4v16M5 9h14M5 14h14" /></>);
 export const NewFolderIcon = icon(<><path d="M20 12.5V9a2 2 0 0 0-2-2h-6.2L10 5H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h6" /><path d="M18 16v6M15 19h6" /></>);
 export const ChevronIcon = icon(<path d="m9.5 6.5 5.5 5.5-5.5 5.5" />);
 export const EraserIcon = icon(<><path d="M9 19.5h10.5" /><path d="m13.2 5.3 5.5 5.5a1.5 1.5 0 0 1 0 2.1l-6.6 6.6H8.6l-3.8-3.8a1.5 1.5 0 0 1 0-2.1l8.4-8.3Z" /><path d="m9 9.5 6.2 6.2" /></>);

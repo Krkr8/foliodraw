@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { TreeNode } from "../shared/types";
+import type { DocumentKind, TreeNode } from "../shared/types";
 import { SaveProblems } from "./editor/SaveProblems";
 import { dropSessions, followSessions, pathsById, relocateSessions, saveAll } from "./editor/sessions";
 import { Editor } from "./editor/Editor";
@@ -34,7 +34,8 @@ function Workspace() {
   // Read and changed by work that waited for the disk, when a render's values are out of date.
   const current = useRef({ opened, nodes });
   const [showSettings, setShowSettings] = useState(false);
-  const [newWhiteboard, setNewWhiteboard] = useState(0);
+  const [wanted, setWanted] = useState<{ kind: DocumentKind; times: number } | null>(null);
+  const start = (kind: DocumentKind) => setWanted({ kind, times: (wanted?.times ?? 0) + 1 });
 
   const setOpened = (next: Opened) => {
     current.current.opened = next;
@@ -124,7 +125,7 @@ function Workspace() {
           const { opened } = current.current;
           if (opened.path === from || opened.path?.startsWith(`${from}/`)) setOpened({ ...opened, path: to + opened.path.slice(from.length) });
         }}
-        newWhiteboard={newWhiteboard}
+        wanted={wanted}
         onSettings={() => setShowSettings(true)}
       />
       {opened.path ? (
@@ -134,12 +135,13 @@ function Workspace() {
       ) : (
         <main className="screen" data-screen="empty">
           <div>
-            <h1>No whiteboard is open</h1>
-            <p>Pick one from the files on the left, or start a new one.</p>
+            <h1>Nothing is open</h1>
+            <p>Pick something from the files on the left, or start with a new whiteboard or notebook.</p>
             <div className="screen-actions">
-              <button className="primary" onClick={() => setNewWhiteboard(newWhiteboard + 1)}>
+              <button className="primary" onClick={() => start("whiteboard")}>
                 New whiteboard
               </button>
+              <button onClick={() => start("notebook")}>New notebook</button>
             </div>
           </div>
         </main>
