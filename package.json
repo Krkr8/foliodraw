@@ -25,6 +25,7 @@
     "update:test": "node tool/test-update.mjs"
   },
   "devDependencies": {
+    "@cantoo/pdf-lib": "2.11.1",
     "@excalidraw/excalidraw": "0.18.1",
     "@fontsource/playpen-sans-arabic": "6.0.0",
     "@playwright/test": "1.66.1",
@@ -36,6 +37,7 @@
     "electron-builder": "26.18.0",
     "electron-vite": "6.0.0",
     "fractional-indexing": "4.0.0",
+    "pdfjs-dist": "6.5.438",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "typescript": "7.1.2",

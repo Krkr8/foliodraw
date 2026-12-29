@@ -2,6 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain } from "electron";
 import { basename, dirname, extname, join } from "node:path";
 import { DEFAULT_SETTINGS, type Settings } from "../shared/settings";
 import type { LibraryStore } from "./library";
+import { joinPdfs, printPdf } from "./pdf";
 import type { SettingsStore, StoredSettings } from "./settings";
 import type { Updater } from "./update/updater";
 import { writeAtomic } from "./vault/atomicWrite";
@@ -36,6 +37,9 @@ export function registerIpc({ settings, library, updater, vaults }: { settings: 
     exportFolder = dirname(filePath);
     return true;
   });
+
+  handle("pdf:print", printPdf);
+  handle("pdf:join", joinPdfs);
 
   handle("library:get", () => library.get());
   handle("library:set", (items: unknown[]) => library.set(items));

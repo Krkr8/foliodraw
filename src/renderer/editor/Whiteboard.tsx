@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Board } from "./Board";
 import { wholeCanvas } from "./canvas";
+import { whiteboardSource } from "./exporting";
 import type { Session } from "./sessions";
 
 export function Whiteboard({ session }: { session: Session }) {
@@ -9,7 +10,7 @@ export function Whiteboard({ session }: { session: Session }) {
     <Board
       start={start}
       hasBackground
-      name={() => session.name}
+      exportSource={(api) => whiteboardSource(api, session.name)}
       page={() => session}
       onChange={(elements, { viewBackgroundColor }, files) => session.changed(elements, viewBackgroundColor, files)}
       onReady={(api) => {

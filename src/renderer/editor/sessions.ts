@@ -20,7 +20,7 @@ import { createSaver, type SaveState } from "./saver";
 type Remote = Parameters<typeof reconcileElements>[1];
 
 /** Fills in what a file from another version or program leaves out. */
-const read = (elements: readonly ExcalidrawElement[]) => restoreElements(inOrder(elements), null);
+export const read = (elements: readonly ExcalidrawElement[]) => restoreElements(inOrder(elements), null);
 
 /** Changes when any shape or the background changes. */
 const fingerprint = (elements: readonly ExcalidrawElement[], background: string) => `${hashElementsVersion(elements)} ${elements.length} ${background}`;
@@ -52,6 +52,8 @@ export const watchSessions = (listener: () => void) => {
   return () => void listeners.delete(listener);
 };
 export const currentSessions = () => snapshot;
+/** A page that is open, or whose last changes aren't saved yet. */
+export const sessionOf = (pageId: string) => sessions.get(pageId);
 
 export class Session {
   state: SaveState = "saved";

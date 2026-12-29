@@ -19,6 +19,12 @@ import type { UpdateStatus } from "./update";
 /** Stops listening. */
 export type Unsubscribe = () => void;
 
+/** A page to print. The SVG fills it. */
+export interface PrintPage {
+  svg: string;
+  size: PageSize;
+}
+
 /** What the interface can ask of the main process, as `window.folio`. */
 export interface FolioBridge {
   /** True only in the end-to-end tests. */
@@ -28,6 +34,12 @@ export interface FolioBridge {
   onBeforeClose(save: () => Promise<void>): Unsubscribe;
   /** Asks where to save a file and saves it there; false if the user changes their mind. */
   saveAs(name: string, bytes: Uint8Array): Promise<boolean>;
+  pdf: {
+    /** Makes a PDF with one page for each of these. All of them are in memory at once. */
+    print(pages: PrintPage[]): Promise<Uint8Array>;
+    /** One PDF with the pages of all of them. */
+    join(parts: Uint8Array[]): Promise<Uint8Array>;
+  };
   /** Excalidraw's shape library. */
   library: {
     get(): Promise<unknown[]>;

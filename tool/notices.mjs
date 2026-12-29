@@ -2,7 +2,7 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
-const ROOTS = ["@excalidraw/excalidraw", "@fontsource/playpen-sans-arabic", "fractional-indexing", "react", "react-dom"];
+const ROOTS = ["@cantoo/pdf-lib", "@excalidraw/excalidraw", "@fontsource/playpen-sans-arabic", "fractional-indexing", "react", "react-dom"];
 const FONTS = `Fonts that come with Excalidraw: Excalifont, Virgil, Nunito, Lilita One, Cascadia Code,
 Liberation Sans and Xiaolai are under the SIL Open Font License 1.1, Comic Shanns is under
 the MIT License. See https://github.com/excalidraw/excalidraw/tree/master/packages/excalidraw/fonts`;
