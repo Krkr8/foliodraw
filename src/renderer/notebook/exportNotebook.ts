@@ -10,6 +10,7 @@ import { withIds } from "../../shared/withIds";
 import { cutOut, cutOutPicture, encode, excalidrawFile, toText, type ExportSource } from "../editor/exporting";
 import { ImageStore } from "../editor/images";
 import { read, sessionOf } from "../editor/sessions";
+import type { PdfPages } from "../pdf/pdfPages";
 import { PAPER_COLORS } from "./drawPaper";
 
 // How much is printed at once. A long notebook as a single document would fill the memory.
@@ -132,13 +133,29 @@ function reachingInto(elements: readonly ExcalidrawElement[], { x, y, width, hei
 }
 
 /** A small picture of a page that isn't open, or null if it's empty. */
-export async function pagePreview(path: string, { notebook }: DocumentFile, head: PageHead): Promise<Uint8Array<ArrayBuffer> | null> {
+export async function pagePreview(path: string, document: DocumentFile, head: PageHead, pdfs: PdfPages): Promise<Uint8Array<ArrayBuffer> | null> {
   const { elements, files } = await contentOf(path, head.id);
-  if (!elements.length) return null;
+  if (!elements.length && !head.pdf) return null;
   const size = head.size?.v ?? A4;
+  const scale = 400 / size.width;
   const paper = await cutOut([], {}, size);
-  paper.querySelector("defs")!.after(paperOf(size, head.paper?.v ?? notebook!.paper.v, notebook!.side.v, paper.viewBox.baseVal));
-  return cutOutPicture(elements, files, size, paper, 400 / size.width);
+  paper.querySelector("defs")!.after(await behind(head, document, paper.viewBox.baseVal, pdfs, scale));
+  return cutOutPicture(elements, files, size, paper, scale);
+}
+
+/** What's below the writing: the page of the PDF as a picture, `scale` pixels to a unit, or the paper. */
+async function behind(head: PageHead, { notebook }: DocumentFile, corner: { x: number; y: number }, pdfs: PdfPages, scale: number): Promise<SVGElement> {
+  const size = head.size?.v ?? A4;
+  if (!head.pdf) return paperOf(size, head.paper?.v ?? notebook!.paper.v, notebook!.side.v, corner);
+  const [width, height] = [Math.max(1, Math.round(size.width * scale)), Math.max(1, Math.round(size.height * scale))];
+  const drawn = await pdfs.draw(head.pdf, { scale, x: 0, y: 0, width, height }, new AbortController().signal);
+  const canvas = document.createElement("canvas");
+  [canvas.width, canvas.height] = [width, height];
+  canvas.getContext("2d")!.drawImage(drawn, 0, 0);
+  drawn.close();
+  const image = document.createElementNS("http://www.w3.org/2000/svg", "image");
+  for (const [name, value] of Object.entries({ x: corner.x, y: corner.y, ...size, preserveAspectRatio: "none", href: canvas.toDataURL("image/png") })) image.setAttribute(name, `${value}`);
+  return image;
 }
 
 interface Content {

@@ -115,3 +115,32 @@ it("doesn't use a page that points nowhere", async () => {
     expect((await vault.open(path)).pages, JSON.stringify(pdf)).toHaveLength(2);
   }
 });
+
+describe("inserting a PDF's pages", () => {
+  it("puts them after a page of any notebook, and stores the file once", async () => {
+    const path = await vault.createDocument("", "Notes", "notebook");
+    const [first] = (await vault.open(path)).pages;
+    const [{ head: last }] = await vault.addPage(path, first!.id);
+    const changes = await vault.insertPdf(path, first!.id, bytes, sizes);
+    await vault.insertPdf(path, last.id, bytes, sizes.slice(0, 1));
+    const { document, pages } = await vault.open(path);
+    expect(document.kind).toBe("notebook");
+    expect(pages.map(({ id, pdf }) => pdf?.page ?? id)).toEqual([first!.id, 1, 2, 3, last.id, 1]);
+    expect(pages.slice(1, 4)).toEqual(changes.map(({ head }) => head));
+    expect(pages.slice(1, 4).map(({ size }) => size!.v)).toEqual(sizes);
+    expect(await readdir(join(root, path, "assets"))).toEqual([`${id}.pdf`]);
+  });
+  it("leaves the notebook as it was if it fails", async () => {
+    const path = await vault.createDocument("", "Notes", "notebook");
+    const [first] = (await vault.open(path)).pages;
+    await expect(vault.insertPdf(path, first!.id, join(root, "gone.pdf"), sizes)).rejects.toThrow();
+    await expect(vault.insertPdf(path, "not-there", bytes, sizes)).rejects.toThrow();
+    expect((await vault.open(path)).pages).toHaveLength(1);
+    expect(await readdir(join(root, path, "assets"))).toEqual([]);
+  });
+  it("isn't for whiteboards", async () => {
+    const path = await vault.createDocument("", "Board");
+    const [first] = (await vault.open(path)).pages;
+    await expect(vault.insertPdf(path, first!.id, bytes, sizes)).rejects.toThrow("notebook");
+  });
+});

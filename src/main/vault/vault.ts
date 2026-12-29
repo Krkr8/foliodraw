@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { constants, createReadStream, readFileSync, type Dirent } from "node:fs";
-import { chmod, copyFile, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, open, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { setTimeout as wait } from "node:timers/promises";
@@ -33,7 +33,7 @@ import { History } from "./history";
 import { checkId, isId } from "./ids";
 import { BadName, checkName, DOCUMENT_ENDING, nameKey, usableName } from "./names";
 import { headIn, readHead } from "./pageHead";
-import { byPosition, positionAfter } from "../../shared/positions";
+import { byPosition, positionAfter, positionsAfter } from "../../shared/positions";
 
 /** FolioDraw's own folder inside the vault. */
 export const OWN_FOLDER = ".foliodraw";
@@ -245,7 +245,9 @@ export class Vault {
       } finally {
         await file.close();
       }
-      await rename(temp, join(assets, `${id}.pdf`));
+      // The same file again, for example inserted twice.
+      if ((await readdir(assets)).includes(`${id}.pdf`)) await rm(temp);
+      else await renameWithRetry(temp, join(assets, `${id}.pdf`));
       return id;
     } catch (error) {
       await rm(temp, { force: true });
@@ -431,7 +433,28 @@ export class Vault {
     });
   }
 
-  private async writeNewPage(docPath: string, document: DocumentFile, position: string, details?: { size?: PageSize; paper?: PaperStyle | null }): Promise<PageChange> {
+  /** Adds a page for each page of a PDF, after another page or first. They come first in the result; others may have moved. */
+  async insertPdf(docPath: string, after: string | null, source: Uint8Array | string, sizes: readonly PageSize[]): Promise<PageChange[]> {
+    return this.inTurn(docPath, async () => {
+      const { document, pages } = await this.open(docPath);
+      if (!document.notebook) throw new Error("That isn't a notebook");
+      const { positions, moved } = positionsAfter(pages, after, sizes.length);
+      const assets = join(this.locate(docPath), "assets");
+      await mkdir(assets, { recursive: true });
+      const file = await this.keepPdf(assets, source);
+      const others = await this.reposition(docPath, moved);
+      const added: PageChange[] = [];
+      try {
+        for (const [i, size] of sizes.entries()) added.push(await this.writeNewPage(docPath, document, positions[i]!, { size, pdf: { file, page: i + 1 } }));
+      } catch (error) {
+        for (const { head } of added) await rm(this.locate(`${docPath}/pages/${head.id}.json`), { force: true }).catch(() => {});
+        throw error;
+      }
+      return [...added, ...others];
+    });
+  }
+
+  private async writeNewPage(docPath: string, document: DocumentFile, position: string, details?: { size?: PageSize; paper?: PaperStyle | null; pdf?: PdfPlace }): Promise<PageChange> {
     const page = this.newPage(document, position, details);
     const text = JSON.stringify(page);
     const path = `${docPath}/pages/${page.folio.id}.json`;

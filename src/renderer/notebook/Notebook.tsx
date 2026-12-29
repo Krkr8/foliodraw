@@ -8,6 +8,7 @@ import { Board } from "../editor/Board";
 import { onSaveAll, openPage, type Session } from "../editor/sessions";
 import { PaperIcon } from "../icons";
 import { createPageImages, type PageImages } from "../pdf/pageImages";
+import { readSizes } from "../pdf/importPdf";
 import { UnusablePdf } from "../pdf/pdfFile";
 import { createPdfPages } from "../pdf/pdfPages";
 import { Menu, type MenuEntry } from "../sidebar/Menu";
@@ -54,7 +55,10 @@ export function Notebook({ path, opened, onNotice }: Props) {
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
   const [showPaper, setShowPaper] = useState(false);
   const [showDeleted, setShowDeleted] = useState(false);
-  const [deleted, setDeleted] = useState<{ id: string; number: number } | null>(null);
+  /** What just happened, and how to take it back. */
+  const [done, setDone] = useState<{ label: string; text: string; undo(): void } | null>(null);
+  const chooser = useRef<HTMLInputElement>(null);
+  const [pdfs] = useState(() => createPdfPages(() => now.current.path));
 
   const numberOf = (pageId: string) => now.current.pages.findIndex(({ id }) => id === pageId) + 1;
 
@@ -184,8 +188,32 @@ export function Notebook({ path, opened, onNotice }: Props) {
     }
   };
   const add = async (after: string | null) => {
-    const [added] = await change(() => vault.addPage(now.current.path, after));
+    // Pages of a PDF have all kinds of sizes, and one between them should fit in.
+    const { document, pages, page } = now.current;
+    const beside = pages.find(({ id }) => id === page);
+    const size = document.kind === "pdf" || beside?.pdf ? beside?.size?.v : undefined;
+    const [added] = await change(() => vault.addPage(now.current.path, after, size && { size }));
     if (added) goTo(added.head.id);
+  };
+  const insert = async (file: File) => {
+    try {
+      const sizes = await readSizes(file);
+      const changes = await change(() => vault.insertPdf(now.current.path, now.current.page, file, sizes));
+      const ids = changes.slice(0, sizes.length).map(({ head }) => head.id);
+      if (!ids.length) return;
+      goTo(ids[0]!);
+      const undo = () => {
+        setDone(null);
+        void change(async () => {
+          const changes: PageChange[] = [];
+          for (const id of ids) changes.push(await vault.changePage(now.current.path, id, { deleted: true }));
+          return changes;
+        });
+      };
+      setDone({ label: "Added", text: ids.length === 1 ? "One page was added." : `${ids.length} pages were added.`, undo });
+    } catch (error) {
+      onNotice(`${file.name}: ${(error as Error).message}`);
+    }
   };
   const move = async (pageId: string, after: string | null) => {
     await change(() => vault.movePage(now.current.path, pageId, after));
@@ -194,18 +222,18 @@ export function Notebook({ path, opened, onNotice }: Props) {
   const remove = async (pageId: string) => {
     const number = numberOf(pageId);
     const [gone] = await change(async () => [await vault.changePage(now.current.path, pageId, { deleted: true })]);
-    if (gone) setDeleted({ id: pageId, number });
+    if (gone) setDone({ label: "Deleted", text: `Page ${number} was deleted.`, undo: () => void bringBack(pageId) });
   };
   const bringBack = async (pageId: string) => {
-    setDeleted(null);
+    setDone(null);
     await change(async () => [await vault.changePage(now.current.path, pageId, { deleted: false })]);
     goTo(pageId);
   };
   useEffect(() => {
-    if (!deleted) return;
-    const timer = setTimeout(() => setDeleted(null), UNDO_MS);
+    if (!done) return;
+    const timer = setTimeout(() => setDone(null), UNDO_MS);
     return () => clearTimeout(timer);
-  }, [deleted]);
+  }, [done]);
 
   const turn = (by: 1 | -1, mayAdd = true) => {
     const { pages, page } = now.current;
@@ -257,7 +285,7 @@ export function Notebook({ path, opened, onNotice }: Props) {
       const { side } = now.current.document.notebook!;
       const [back, on] = side.v === "left" ? ["ArrowLeft", "ArrowRight"] : ["ArrowRight", "ArrowLeft"];
       const canUseArrows = !Object.values(state.selectedElementIds).some(Boolean) && !target.closest("input, [role=radio]");
-      if (event.key === "PageDown" || (canUseArrows && event.key === on)) turn(1, !event.repeat);
+      if (event.key === "PageDown" || (canUseArrows && event.key === on)) turn(1, !event.repeat && now.current.document.kind !== "pdf"); // reading to the end shouldn't add pages
       else if (event.key === "PageUp" || (canUseArrows && event.key === back)) turn(-1);
       else return;
       event.preventDefault();
@@ -274,6 +302,7 @@ export function Notebook({ path, opened, onNotice }: Props) {
     return [
       { label: "Add page before", action: () => void add(idAt(at - 1)) },
       { label: "Add page after", action: () => void add(page) },
+      { label: "Insert PDF…", action: () => chooser.current!.click() },
       ...(at > 0 ? [{ label: "Move up", action: () => void move(page, idAt(at - 2)) }] : []),
       ...(at < pages.length - 1 ? [{ label: "Move down", action: () => void move(page, idAt(at + 1)) }] : []),
       { label: "Paper and margin…", action: () => setShowPaper(true) },
@@ -295,7 +324,6 @@ export function Notebook({ path, opened, onNotice }: Props) {
         }
       },
     });
-    const pdfs = createPdfPages(() => now.current.path);
     const images = createPageImages({
       draw(id, region, signal) {
         const place = now.current.pages.find((page) => page.id === id)?.pdf;
@@ -380,6 +408,7 @@ export function Notebook({ path, opened, onNotice }: Props) {
       {menuAt && <Menu at={menuAt} above entries={entries()} onClose={() => setMenuAt(null)} />}
       {showPaper && (
         <NotebookDialog
+          isPdf={shown.document.kind === "pdf"}
           settings={shown.document.notebook!}
           page={shown.pages.find(({ id }) => id === shown.page)!}
           number={shown.pages.findIndex(({ id }) => id === shown.page) + 1}
@@ -392,6 +421,7 @@ export function Notebook({ path, opened, onNotice }: Props) {
         <DeletedPages
           path={now.current.path}
           document={shown.document}
+          pdfs={pdfs}
           onBringBack={(pageId) => {
             setShowDeleted(false);
             void bringBack(pageId);
@@ -399,10 +429,21 @@ export function Notebook({ path, opened, onNotice }: Props) {
           onClose={() => setShowDeleted(false)}
         />
       )}
-      {deleted && (
-        <div className="recovered deleted" role="status" aria-label="Deleted">
-          <p>Page {deleted.number} was deleted.</p>
-          <button onClick={() => void bringBack(deleted.id)}>Undo</button>
+      <input
+        ref={chooser}
+        type="file"
+        accept=".pdf,application/pdf"
+        hidden
+        onChange={(event) => {
+          const file = event.target.files![0];
+          event.target.value = "";
+          if (file) void insert(file);
+        }}
+      />
+      {done && (
+        <div className="recovered deleted" role="status" aria-label={done.label}>
+          <p>{done.text}</p>
+          <button onClick={done.undo}>Undo</button>
         </div>
       )}
     </Board>

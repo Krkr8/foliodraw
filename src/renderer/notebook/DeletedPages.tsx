@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 import type { DeletedPage, DocumentFile } from "../../shared/types";
 import { Dialog } from "../Dialog";
+import type { PdfPages } from "../pdf/pdfPages";
 import { pagePreview } from "./exportNotebook";
 
 interface Props {
   path: string;
   document: DocumentFile;
+  pdfs: PdfPages;
   onBringBack(pageId: string): void;
   onClose(): void;
 }
@@ -13,7 +15,7 @@ interface Props {
 const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 
 /** The notebook's deleted pages, except empty ones. */
-export function DeletedPages({ path, document, onBringBack, onClose }: Props) {
+export function DeletedPages({ path, document, pdfs, onBringBack, onClose }: Props) {
   const [pages, setPages] = useState<(DeletedPage & { picture: string })[]>([]);
   const [state, setState] = useState<"loading" | "done" | "failed">("loading");
 
@@ -23,7 +25,7 @@ export function DeletedPages({ path, document, onBringBack, onClose }: Props) {
     const load = async () => {
       for (const page of await window.folio.vault.deletedPages(path)) {
         if (closed) return;
-        const png = await pagePreview(path, document, page.head).catch(() => null);
+        const png = await pagePreview(path, document, page.head, pdfs).catch(() => null);
         if (!png || closed) continue;
         const picture = URL.createObjectURL(new Blob([png], { type: "image/png" }));
         pictures.push(picture);

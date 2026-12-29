@@ -24,6 +24,8 @@ const SIDES: [Side, string, string][] = [
 ];
 
 interface Props {
+  /** True for a document made from a PDF. */
+  isPdf: boolean;
   settings: NonNullable<DocumentFile["notebook"]>;
   page: PageHead;
   number: number;
@@ -49,7 +51,7 @@ function Sample({ style }: { style: PaperStyle }) {
 }
 
 /** Paper, margin and page size. Changes show right away, behind the dialog. */
-export function NotebookDialog({ settings, page, number, onNotebook, onPage, onClose }: Props) {
+export function NotebookDialog({ isPdf, settings, page, number, onNotebook, onPage, onClose }: Props) {
   const [first] = useState(settings.size.v);
   const sizes = SIZES.some(([, size]) => size.width === first.width && size.height === first.height) ? SIZES : [["As before", first] as [string, PageSize], ...SIZES];
   // Shown at once; saving takes a moment.
@@ -62,7 +64,7 @@ export function NotebookDialog({ settings, page, number, onNotebook, onPage, onC
     <Dialog label="Paper and margin" onClose={onClose} className="settings notebook-settings">
       <h2>Paper and margin</h2>
       <fieldset className="choices papers">
-        <legend>Paper</legend>
+        <legend>{isPdf ? "Paper of pages you add" : "Paper"}</legend>
         {STYLES.map(([style, label]) => (
           <label key={style}>
             <Sample style={style} />
@@ -86,37 +88,42 @@ export function NotebookDialog({ settings, page, number, onNotebook, onPage, onC
         ))}
       </fieldset>
       <section>
-        <label className="setting-row">
-          <span>Paper of page {number}</span>
-          <select
-            value={chosen.own ?? ""}
-            onChange={(event) => {
-              const own = (event.target.value || null) as PaperStyle | null;
-              setChosen({ ...chosen, own });
-              onPage({ paper: own });
-            }}
-          >
-            <option value="">Same as the notebook</option>
-            {STYLES.map(([style, label]) => (
-              <option key={style} value={style}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="setting-row">
-          <span>Size of new pages</span>
-          <select
-            value={sizes.findIndex(([, { width, height }]) => width === chosen.size.width && height === chosen.size.height)}
-            onChange={(event) => choose({ size: sizes[Number(event.target.value)]![1] })}
-          >
-            {sizes.map(([label], i) => (
-              <option key={label} value={i}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </label>
+        {!page.pdf && (
+          <label className="setting-row">
+            <span>Paper of page {number}</span>
+            <select
+              value={chosen.own ?? ""}
+              onChange={(event) => {
+                const own = (event.target.value || null) as PaperStyle | null;
+                setChosen({ ...chosen, own });
+                onPage({ paper: own });
+              }}
+            >
+              <option value="">{isPdf ? "Same as the others" : "Same as the notebook"}</option>
+              {STYLES.map(([style, label]) => (
+                <option key={style} value={style}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {/* In a PDF, new pages are as large as the one next to them. */}
+        {!isPdf && (
+          <label className="setting-row">
+            <span>Size of new pages</span>
+            <select
+              value={sizes.findIndex(([, { width, height }]) => width === chosen.size.width && height === chosen.size.height)}
+              onChange={(event) => choose({ size: sizes[Number(event.target.value)]![1] })}
+            >
+              {sizes.map(([label], i) => (
+                <option key={label} value={i}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
       </section>
       <div className="dialog-actions">
         <button className="primary" onClick={onClose}>
