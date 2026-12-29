@@ -6,6 +6,10 @@ export interface Saver {
   changed(page: PageFile): void;
   /** Saves now. Rejects if that doesn't work. */
   flush(): Promise<void>;
+  /** True if everything is saved. */
+  readonly idle: boolean;
+  /** Never saves again. */
+  stop(): void;
 }
 
 const RETRY_MS = 5000;
@@ -26,6 +30,7 @@ export function createSaver({
   let waitingSince = 0;
   let running: Promise<void> | null = null;
   let failed = false;
+  let stopped = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const schedule = (delay: number) => {
@@ -38,10 +43,11 @@ export function createSaver({
     try {
       await write(page);
       failed = false;
+      running = null;
       if (!next) onState("saved");
     } catch (error) {
       failed = true;
-      next ??= page; // unless something newer is already waiting
+      if (!stopped) next ??= page; // unless something newer is already waiting
       onState("failed");
       throw error;
     } finally {
@@ -64,7 +70,16 @@ export function createSaver({
   };
 
   return {
+    get idle() {
+      return !next && !running;
+    },
+    stop() {
+      stopped = true;
+      next = null;
+      clearTimeout(timer);
+    },
     changed(page) {
+      if (stopped) return;
       if (!next) waitingSince = Date.now();
       next = page;
       if (!running && !failed) schedule(Math.min(delayMs, Math.max(0, waitingSince + LONGEST_WAIT_MS - Date.now())));

@@ -26,7 +26,7 @@ async function exportAs({ app, page }: LaunchedApp, format: string, change?: (di
   await dialog.getByRole("radio", { name: format }).check();
   await change?.(dialog);
   await dialog.getByRole("button", { name: "Save" }).click();
-  await expect(dialog).toBeHidden();
+  await expect(dialog).toBeHidden({ timeout: 20_000 }); // the largest pictures take a few seconds
   const end = { "PNG image": "png", "SVG image": "svg", "Excalidraw file": "excalidraw" }[format];
   return readFile(join(folder, `Test.${end}`));
 }

@@ -59,9 +59,21 @@ export interface OpenDocument {
   path: string;
   document: DocumentFile;
   pages: PageFile[];
+  /** What each page's file held when it was read, by page id. Goes back to `writePage`. */
+  revs: Record<string, string>;
   /** A page was damaged, and an earlier version took its place. */
   recovered: boolean;
+  /** Files that aren't this document's pages, such as a sync program's second copies. */
+  skipped: string[];
 }
+
+export interface LoadedPage {
+  page: PageFile;
+  rev: string;
+}
+
+/** `conflict` is what another program put there; nothing was written then. */
+export type SaveResult = { rev: string } | { conflict: PageFile; rev: string };
 
 /** An earlier version of a page. */
 export interface Version {

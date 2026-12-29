@@ -34,6 +34,7 @@ function createWindow() {
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
+      spellcheck: false, // Electron would download dictionaries from Google
     },
   });
   if (maximized) window.maximize();
@@ -48,8 +49,10 @@ function createWindow() {
     return { action: "deny" };
   });
   const home = process.env.ELECTRON_RENDERER_URL ?? `${APP_ORIGIN}/index.html`;
+  webContents.session.setSpellCheckerEnabled(false);
+  // The app is one page. Anything else, like a link to "/", would replace it.
   webContents.on("will-navigate", (event) => {
-    if (new URL(event.url).origin !== new URL(home).origin || !event.url.startsWith(new URL(home).protocol)) event.preventDefault();
+    if (event.url !== webContents.getURL()) event.preventDefault();
   });
   void window.loadURL(home);
 }

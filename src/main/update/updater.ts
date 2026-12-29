@@ -6,6 +6,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { InstallKind, UpdateStatus } from "../../shared/update";
 import { downloadTo, installAppImage, installTar } from "./installers";
+import { linuxKind } from "./kind";
 import { UPDATE_KEY } from "./key";
 import { findUpdate, type Fetch, type Update } from "./release";
 import { UpdateRejected, verifyFile, verifySums } from "./verify";
@@ -30,16 +31,14 @@ const writable = (path: string) => {
 
 export function installKind(): InstallKind {
   if (!app.isPackaged) return "manual";
-  const folder = dirname(process.execPath);
-  if (process.platform === "win32") return existsSync(join(folder, "Uninstall FolioDraw.exe")) ? "windows" : "manual";
-  const appImage = process.env.APPIMAGE;
-  if (appImage) return writable(dirname(appImage)) && writable(appImage) ? "appimage" : "manual";
+  if (process.platform === "win32") return existsSync(join(dirname(process.execPath), "Uninstall FolioDraw.exe")) ? "windows" : "manual";
+  let installKind: string | null = null;
   try {
-    if (readFileSync(join(process.resourcesPath, "install-kind"), "utf8").trim() === "tar" && writable(dirname(folder))) return "tar";
+    installKind = readFileSync(join(process.resourcesPath, "install-kind"), "utf8").trim();
   } catch {
     // Not from the tar.gz.
   }
-  return "manual";
+  return linuxKind({ execPath: process.execPath, env: process.env, installKind, writable });
 }
 
 /** Starts `executable` once this process has ended. */

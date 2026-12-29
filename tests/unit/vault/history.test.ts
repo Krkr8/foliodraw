@@ -17,7 +17,13 @@ beforeEach(async () => {
 });
 afterEach(() => rm(root, { recursive: true, force: true }));
 
-const page = (n: number, id = "page-1") => ({ type: "excalidraw", folio: { id }, elements: [{ id: "a", version: n }] }) as unknown as PageFile;
+const page = (n: number, id = "page-1") =>
+  ({
+    type: "excalidraw",
+    folio: { id, docId: "doc", position: { v: "a0", n: 1, d: "d" }, deleted: { v: false, n: 1, d: "d" } },
+    elements: [{ id: "a", type: "rectangle", version: n }],
+    appState: { viewBackgroundColor: "#ffffff" },
+  }) as unknown as PageFile;
 const versions = async (history: History) => (await Promise.all((await history.list("page-1")).map(({ id }) => history.read("page-1", id)))).map((p) => p.elements[0]!.version);
 
 describe("History", () => {

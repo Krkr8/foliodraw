@@ -1,4 +1,4 @@
-import { watch } from "node:fs";
+import { watch, type FSWatcher } from "node:fs";
 import { stat } from "node:fs/promises";
 import { join, sep } from "node:path";
 import type { Vault } from "./vault";
@@ -25,19 +25,28 @@ export function watchVault(vault: Vault, onChange: (paths: string[]) => void): (
     if (outside.length > 0 && !stopped) onChange(outside);
   };
 
-  const watcher = watch(vault.root, { recursive: true }, (event, name) => {
+  const heard = (event: string, name: string | null) => {
     if (!name) return;
     const path = name.split(sep).join("/");
     // Hidden files are FolioDraw's own, or half-written ones.
     if (path.split("/").some((part) => part.startsWith("."))) return;
     changed.set(path, event === "rename" || changed.get(path) === true);
     timer ??= setTimeout(() => void report(), GROUP_MS);
-  });
-  watcher.on("error", (error) => console.warn("Watching the vault stopped:", (error as NodeJS.ErrnoException).code));
+  };
+  const failed = (error: unknown) => console.warn("Watching the vault stopped:", (error as NodeJS.ErrnoException).code);
+  // One folder that may not be read is enough to make this fail. The interface
+  // also looks for changes when its window gets the focus, and saving always checks.
+  let watcher: FSWatcher | undefined;
+  try {
+    watcher = watch(vault.root, { recursive: true }, heard);
+    watcher.on("error", failed);
+  } catch (error) {
+    failed(error);
+  }
 
   return () => {
     stopped = true;
     clearTimeout(timer);
-    watcher.close();
+    watcher?.close();
   };
 }

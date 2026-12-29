@@ -1,5 +1,5 @@
 import type { Settings } from "./settings";
-import type { Asset, OpenDocument, PageFile, TreeNode, Version } from "./types";
+import type { Asset, LoadedPage, OpenDocument, PageFile, SaveResult, TreeNode, Version } from "./types";
 import type { UpdateStatus } from "./update";
 
 /** Stops listening. */
@@ -41,13 +41,16 @@ export interface FolioBridge {
     createFolder(parent: string, name: string): Promise<string>;
     createDocument(parent: string, name: string): Promise<string>;
     open(path: string): Promise<OpenDocument>;
-    readPage(docPath: string, pageId: string): Promise<PageFile>;
-    writePage(docPath: string, page: PageFile): Promise<void>;
+    /** Where the document with this id is now, or null. */
+    pathOf(docId: string): Promise<string | null>;
+    readPage(docPath: string, pageId: string): Promise<LoadedPage>;
+    /** Saves a page, unless its file no longer holds what `rev` stands for. */
+    writePage(docPath: string, page: PageFile, rev: string): Promise<SaveResult>;
     /** Earlier versions of a page, the newest first. */
     versions(pageId: string): Promise<Version[]>;
     readVersion(pageId: string, id: string): Promise<PageFile>;
-    /** Records the page as it is on disk now. */
-    recordVersion(docPath: string, pageId: string): Promise<void>;
+    /** Adds this page to its history. */
+    keepVersion(page: PageFile): Promise<void>;
     addAsset(docPath: string, fileId: string, mime: string, bytes: Uint8Array): Promise<void>;
     readAsset(docPath: string, fileId: string): Promise<Asset>;
     rename(path: string, name: string): Promise<string>;

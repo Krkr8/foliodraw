@@ -7,10 +7,11 @@ import "./settings.css";
 
 type Switches = { [K in keyof Settings]: Settings[K] extends boolean ? K : never }[keyof Settings];
 
-export function SettingsDialog({ vault, onVault, onClose }: { vault: string; onVault(folder: string): void; onClose(): void }) {
+export function SettingsDialog({ vault, onVault, onClose }: { vault: string; onVault(folder: string): Promise<void>; onClose(): void }) {
   const settings = useSettings();
   const [version, setVersion] = useState("");
   const [update, setUpdate] = useState("");
+  const [problem, setProblem] = useState("");
   useEffect(() => void window.folio.version().then(setVersion), []);
 
   const toggle = (name: Switches, label: string, detail?: ReactNode) => (
@@ -22,6 +23,13 @@ export function SettingsDialog({ vault, onVault, onClose }: { vault: string; onV
       </span>
     </label>
   );
+
+  const changeFolder = async () => {
+    const folder = await window.folio.vault.pick();
+    if (!folder) return;
+    setProblem("");
+    await onVault(folder).catch((error: Error) => setProblem(error.message));
+  };
 
   const check = async () => {
     setUpdate("Checking…");
@@ -61,8 +69,9 @@ export function SettingsDialog({ vault, onVault, onClose }: { vault: string; onV
         <h3>Files</h3>
         <div className="setting-row">
           <bdi>{vault}</bdi>
-          <button onClick={() => void window.folio.vault.pick().then((folder) => folder && onVault(folder))}>Change folder</button>
+          <button onClick={() => void changeFolder()}>Change folder</button>
         </div>
+        {problem && <p role="alert">{problem}</p>}
       </section>
       <section>
         <h3>Updates</h3>

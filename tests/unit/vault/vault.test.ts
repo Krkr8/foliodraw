@@ -121,7 +121,7 @@ describe("folders", () => {
   });
 });
 
-it.each(["../secret.folio", "a/../../secret.folio", "/etc/x.folio", ".foliodraw/x.folio", "C:\\x.folio", ""])("stays inside the vault: %j", async (path) => {
+it.each(["../secret.folio", "a/../../secret.folio", "/etc/x.folio", ".foliodraw/x.folio", ...(process.platform === "win32" ? ["C:\\x.folio", "C:x.folio"] : []), ""])("stays inside the vault: %j", async (path) => {
   await expect(vault.open(path)).rejects.toThrow("isn't in the vault");
   await expect(vault.trash(path)).rejects.toThrow("isn't in the vault");
 });

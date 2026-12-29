@@ -1,11 +1,13 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readdir, readFile, rename, rm, stat } from "node:fs/promises";
+import type { Dirent } from "node:fs";
+import { copyFile, mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
-import type { Asset, DocumentFile, OpenDocument, PageFile, TreeNode, Version } from "../../shared/types";
+import { DamagedPage, parsePage } from "../../shared/checkPage";
+import type { Asset, DocumentFile, LoadedPage, OpenDocument, PageFile, SaveResult, TreeNode, Version } from "../../shared/types";
 import { renameWithRetry, writeAtomic } from "./atomicWrite";
 import { History } from "./history";
-import { checkId } from "./ids";
+import { checkId, isId } from "./ids";
 import { BadName, checkName, DOCUMENT_ENDING, nameKey } from "./names";
 
 /** FolioDraw's own folder inside the vault. */
@@ -21,7 +23,14 @@ const IMAGE_ENDINGS: Record<string, string> = {
   "image/bmp": "bmp",
   "image/x-icon": "ico",
   "image/jfif": "jfif",
+  // Excalidraw's word for a file whose kind it doesn't know.
+  "application/octet-stream": "bin",
 };
+
+/** Marks damaged pages that were put aside. */
+const DAMAGED = ".damaged-";
+/** On Windows these could lead out of the vault; on Linux they're ordinary letters. */
+const NOT_IN_PATHS = process.platform === "win32" ? /[\\:]/ : /\0/;
 
 const naturalOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 const isDocument = (path: string) => path.endsWith(DOCUMENT_ENDING);
@@ -56,19 +65,41 @@ export class Vault {
     this.history = new History(join(root, OWN_FOLDER, "history"), now);
   }
 
-  async tree(folder = ""): Promise<TreeNode[]> {
-    const entries = await readdir(this.locateFolder(folder), { withFileTypes: true });
+  /** Leaves out what can't be read. */
+  async tree(): Promise<TreeNode[]> {
+    return this.nodesIn("", await readdir(this.root, { withFileTypes: true }));
+  }
+
+  private async nodesIn(folder: string, entries: Dirent[]): Promise<TreeNode[]> {
     const nodes = await Promise.all(
       entries
         .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
-        .map(async (entry): Promise<TreeNode> => {
+        .map(async (entry): Promise<TreeNode[]> => {
           const path = inside(folder, entry.name);
-          if (!isDocument(path)) return { type: "folder", name: entry.name, path, children: await this.tree(path) };
-          const [id, modified] = await Promise.all([this.readDocument(path).then((file) => file.id, () => ""), this.modified(path)]);
-          return { type: "document", name: displayName(path), path, id, modified };
+          try {
+            if (!isDocument(path)) {
+              const children = await readdir(this.locate(path), { withFileTypes: true });
+              return [{ type: "folder", name: entry.name, path, children: await this.nodesIn(path, children) }];
+            }
+            const [id, modified] = await Promise.all([this.readDocument(path).then((file) => file.id, () => ""), this.modified(path)]);
+            return [{ type: "document", name: displayName(path), path, id, modified }];
+          } catch (error) {
+            console.warn("A folder in the vault can't be read:", (error as NodeJS.ErrnoException).code);
+            return [];
+          }
         }),
     );
-    return nodes.sort((a, b) => (a.type === b.type ? naturalOrder.compare(a.name, b.name) : a.type === "folder" ? -1 : 1));
+    return nodes.flat().sort((a, b) => (a.type === b.type ? naturalOrder.compare(a.name, b.name) : a.type === "folder" ? -1 : 1));
+  }
+
+  private async pathsOf(docId: string): Promise<string[]> {
+    const find = (nodes: TreeNode[]): string[] => nodes.flatMap((node) => (node.type === "folder" ? find(node.children) : node.id === docId ? [node.path] : []));
+    return docId ? find(await this.tree()) : [];
+  }
+
+  /** Where the document with this id is now, whatever its name. */
+  async pathOf(docId: string): Promise<string | null> {
+    return (await this.pathsOf(docId))[0] ?? null;
   }
 
   async createFolder(parent: string, name: string): Promise<string> {
@@ -107,45 +138,120 @@ export class Vault {
 
   /** Opens a document, and brings damaged pages back from their history. */
   async open(path: string): Promise<OpenDocument> {
-    const document = await this.readDocument(path);
+    const document = await this.ownIds(path, await this.readDocument(path));
     const names = await readdir(join(this.locate(path), "pages"));
     let recovered = false;
+    const skipped: string[] = [];
+    const revs: Record<string, string> = {};
     const pages = await Promise.all(
       names
-        .filter((name) => /^[\w-]+\.json$/.test(name))
-        .map(async (name) => {
+        .filter((name) => name.endsWith(".json") && !name.startsWith(".") && !name.includes(DAMAGED))
+        .map(async (name): Promise<PageFile[]> => {
           const pageId = name.slice(0, -".json".length);
+          // Names like "<id>-LAPTOP.json" or "<id>.sync-conflict-….json" are other programs' second copies.
+          if (!isId(pageId)) return (skipped.push(name), []);
+          let loaded: LoadedPage;
           try {
-            return await this.readPage(path, pageId);
-          } catch {
             // Another program may be in the middle of writing it.
-            await wait(300);
-            return this.readPage(path, pageId).catch(async (error) => {
-              const page = await this.recover(path, pageId);
-              if (!page) throw error;
-              recovered = true;
-              return page;
-            });
+            loaded = await this.readPage(path, pageId).catch(() => wait(300).then(() => this.readPage(path, pageId)));
+          } catch (error) {
+            if (!(error instanceof DamagedPage)) throw error;
+            const replacement = await this.recover(path, pageId, document.id);
+            if (!replacement) {
+              skipped.push(name);
+              return [];
+            }
+            recovered = true;
+            loaded = replacement;
           }
+          const { page, rev } = loaded;
+          if (page.folio.id !== pageId || page.folio.docId !== document.id) return (skipped.push(name), []);
+          revs[pageId] = rev;
+          return [page];
         }),
     );
-    await Promise.all(pages.map((page) => this.remember(() => this.history.record(page))));
-    return { path, document, pages: pages.filter((page) => !page.folio.deleted.v).sort(byPosition), recovered };
+    const own = pages.flat();
+    if (!own.length) throw new DamagedPage("None of its pages can be read");
+    await Promise.all(own.map((page) => this.remember(() => this.history.record(page))));
+    return { path, document, pages: own.filter((page) => !page.folio.deleted.v).sort(byPosition), revs, recovered, skipped };
   }
 
   /** Reads one page as it is on disk. */
-  async readPage(docPath: string, pageId: string): Promise<PageFile> {
-    const page = JSON.parse(await readFile(this.locate(`${docPath}/pages/${checkId(pageId)}.json`), "utf8")) as PageFile;
-    if (page.folio?.id !== pageId || !Array.isArray(page.elements)) throw new Error("That isn't a FolioDraw page");
-    return page;
+  async readPage(docPath: string, pageId: string): Promise<LoadedPage> {
+    const text = await readFile(this.locate(`${docPath}/pages/${checkId(pageId)}.json`), "utf8");
+    return { page: parsePage(text), rev: digest(text) };
   }
 
-  async writePage(docPath: string, page: PageFile): Promise<void> {
+  /**
+   * Saves a page. With `rev`, only if the file still holds that: otherwise
+   * another program changed it, and its version is returned instead. Without
+   * `rev`, it replaces whatever is there.
+   */
+  async writePage(docPath: string, page: PageFile, rev?: string): Promise<SaveResult> {
     const path = `${docPath}/pages/${checkId(page.folio.id)}.json`;
+    if ((await this.readDocument(docPath)).id !== page.folio.docId) throw new Error("That page belongs to another document");
+    if (rev !== undefined) {
+      const conflict = await this.changedSince(docPath, page.folio.id, rev);
+      if (conflict) return conflict;
+    }
     const text = JSON.stringify(page);
     this.written.set(path, digest(text));
     await writeAtomic(this.locate(path), text);
     await this.remember(() => this.history.recordNowAndThen(page));
+    return { rev: digest(text) };
+  }
+
+  private async changedSince(docPath: string, pageId: string, rev: string): Promise<{ conflict: PageFile; rev: string } | null> {
+    const file = this.locate(`${docPath}/pages/${pageId}.json`);
+    const read = async () => {
+      const text = await readFile(file, "utf8").catch((error) => {
+        if (error.code === "ENOENT") return null; // deleted: saving brings it back
+        throw error;
+      });
+      return text === null || digest(text) === rev ? null : { conflict: parsePage(text), rev: digest(text) };
+    };
+    const found = await read().catch(async (error) => {
+      if (!(error instanceof DamagedPage)) throw error;
+      await wait(300); // perhaps only half-written so far
+      return read().catch(async (error) => {
+        if (!(error instanceof DamagedPage)) throw error;
+        await copyFile(file, this.asideName(file));
+        return null;
+      });
+    });
+    // Combining keeps one version of each shape, so the other program's stays here in full.
+    if (found) await this.remember(() => this.history.record(found.conflict));
+    return found;
+  }
+
+  /**
+   * A document copied outside FolioDraw has the original's ids, and the two
+   * would share one history. The newer one gets ids of its own.
+   */
+  private async ownIds(path: string, document: DocumentFile): Promise<DocumentFile> {
+    const others = (await this.pathsOf(document.id)).filter((other) => other !== path);
+    if (!others.length) return document;
+    const born = async (path: string) => (await stat(join(this.locate(path), "document.json"))).birthtimeMs;
+    const mine = await born(path);
+    if (!(await Promise.all(others.map(born))).some((other) => other < mine)) return document;
+
+    const folder = join(this.locate(path), "pages");
+    const copy: DocumentFile = { ...document, id: randomUUID() };
+    const old: string[] = [];
+    for (const name of await readdir(folder)) {
+      const pageId = name.slice(0, -".json".length);
+      if (!name.endsWith(".json") || !isId(pageId)) continue;
+      // The shared history is still the copy's best source for a damaged page.
+      const { page } = await this.readPage(path, pageId).catch(async () => (await this.recover(path, pageId, document.id)) ?? { page: null });
+      if (page?.folio.id !== pageId || page.folio.docId !== document.id) continue;
+      const id = randomUUID();
+      await writeAtomic(join(folder, `${id}.json`), JSON.stringify({ ...page, folio: { ...page.folio, id, docId: copy.id } }));
+      old.push(name);
+    }
+    // The document's own id comes last: until then, the old pages count and the new ones don't.
+    await writeAtomic(join(this.locate(path), "document.json"), JSON.stringify(copy));
+    for (const name of old) await rm(join(folder, name));
+    return copy;
   }
 
   versions(pageId: string): Promise<Version[]> {
@@ -156,9 +262,9 @@ export class Vault {
     return this.history.read(pageId, id);
   }
 
-  /** Records the page as it is on disk now, before something big changes. */
-  async recordVersion(docPath: string, pageId: string): Promise<void> {
-    await this.history.record(await this.readPage(docPath, pageId));
+  /** Adds a page to its history as it is, before something big changes. */
+  keepVersion(page: PageFile): Promise<void> {
+    return this.history.record(page);
   }
 
   /** Clears out old versions. */
@@ -215,15 +321,20 @@ export class Vault {
     await renameWithRetry(from, to);
   }
 
+  private asideName(file: string): string {
+    return file.replace(/\.json$/, `${DAMAGED}${this.now()}.json`);
+  }
+
   /** Puts the newest recorded version in place of a damaged page, which is kept under another name. */
-  private async recover(docPath: string, pageId: string): Promise<PageFile | null> {
+  private async recover(docPath: string, pageId: string, docId: string): Promise<LoadedPage | null> {
     for (const { id } of await this.history.list(pageId)) {
       const page = await this.history.read(pageId, id).catch(() => null);
-      if (!page) continue;
+      if (page?.folio.docId !== docId) continue;
       const file = this.locate(`${docPath}/pages/${pageId}.json`);
-      await rename(file, file.replace(/\.json$/, `.damaged-${this.now()}.json`));
-      await this.writePage(docPath, page);
-      return page;
+      // A copy, so the page is never gone, not even if the next step fails.
+      await copyFile(file, this.asideName(file));
+      const { rev } = await this.writePage(docPath, page);
+      return { page, rev };
     }
     return null;
   }
@@ -240,7 +351,7 @@ export class Vault {
   /** The real place of a path, which must be inside the vault and not hidden. */
   private locate(path: string): string {
     const parts = path.split("/");
-    if (parts.some((part) => !part || part.startsWith(".") || /[\\:]/.test(part))) throw new Error("That isn't in the vault");
+    if (parts.some((part) => !part || part.startsWith(".") || NOT_IN_PATHS.test(part))) throw new Error("That isn't in the vault");
     return join(this.root, ...parts);
   }
 

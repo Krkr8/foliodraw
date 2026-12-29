@@ -1,10 +1,6 @@
-import { CaptureUpdateAction, Excalidraw, hashElementsVersion, MainMenu, reconcileElements, restoreElements } from "@excalidraw/excalidraw";
-import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
+import { Excalidraw, MainMenu } from "@excalidraw/excalidraw";
 import type { ExcalidrawImperativeAPI, ExcalidrawInitialDataState } from "@excalidraw/excalidraw/types";
 import { useEffect, useRef, useState } from "react";
-import { keepDeleted } from "../../shared/keepDeleted";
-import type { PageFile } from "../../shared/types";
-import { restoreVersion } from "../../shared/restoreVersion";
 import { HistoryDialog } from "../history/HistoryDialog";
 import { ExportIcon, HistoryIcon } from "../icons";
 import { HoldEraser } from "../pen/HoldEraser";
@@ -12,160 +8,96 @@ import { attachPenInput } from "../pen/penInput";
 import { rememberedPen, rememberPen } from "../pen/rememberPen";
 import { currentSettings, useSettings } from "../settings/useSettings";
 import { chooseTheme, currentTheme } from "../theme";
+import { BrokenBoard, ErrorBoundary } from "./ErrorBoundary";
 import { ExportDialog } from "./ExportDialog";
-import { ImageStore } from "./images";
 import { loadLibrary, saveLibrary } from "./library";
-import { setOpenBoard } from "./openBoard";
-import { createSaver, type SaveState } from "./saver";
+import { openSession, type Session } from "./sessions";
 import "./editor.css";
 
-type Remote = Parameters<typeof reconcileElements>[1];
-
-/** Changes when any shape or the background changes. */
-const fingerprint = (elements: readonly ExcalidrawElement[], background: string) => `${hashElementsVersion(elements)} ${elements.length} ${background}`;
-
-/** One open document. Give it a new key for another document; `path` may change when it's renamed. */
+/** One open document. Give it a new key for another document; a rename doesn't need one. */
 export function Whiteboard({ path }: { path: string }) {
-  const { vault } = window.folio;
-  const [page, setPage] = useState<PageFile | "missing" | null>(null);
-  const [recovered, setRecovered] = useState(false);
+  const [session, setSession] = useState<Session | "broken" | null>(null);
+  const [notices, setNotices] = useState<string[]>([]);
 
   useEffect(() => {
-    vault.open(path).then(
-      ({ pages, recovered }) => {
-        setPage(pages[0] ?? "missing");
-        setRecovered(recovered);
+    let current = true;
+    openSession(path).then(
+      ({ session, recovered, skipped }) => {
+        if (!current) return;
+        setSession(session);
+        setNotices([
+          ...(recovered ? ["This whiteboard's file was damaged. You're seeing its last good version; the damaged file is still in its folder."] : []),
+          ...(skipped.length ? [`This whiteboard's folder has files FolioDraw doesn't use, perhaps second copies from a sync program: ${skipped.join(", ")}`] : []),
+        ]);
       },
-      () => setPage("missing"),
+      () => current && setSession("broken"),
     );
+    return () => void (current = false);
   }, []);
 
-  if (page === null) return null;
-  if (page === "missing")
-    return (
-      <div className="screen" data-screen="broken">
-        <div>
-          <h1>This whiteboard can't be opened</h1>
-          <p>Its file is missing or damaged. Nothing was changed.</p>
-        </div>
-      </div>
-    );
+  if (session === null) return null;
+  if (session === "broken") return <BrokenBoard />;
   return (
-    <>
-      <Board path={path} loaded={page} />
-      {recovered && (
+    <ErrorBoundary fallback={<BrokenBoard />}>
+      <Board session={session} />
+      {notices.length > 0 && (
         <div className="recovered" role="status" aria-label="Recovered">
-          <p>This whiteboard's file was damaged. You're seeing its last good version; the damaged file is still in its folder.</p>
-          <button onClick={() => setRecovered(false)}>OK</button>
+          {notices.map((notice) => (
+            <p key={notice}>{notice}</p>
+          ))}
+          <button onClick={() => setNotices([])}>OK</button>
         </div>
       )}
-    </>
+    </ErrorBoundary>
   );
 }
 
-function Board({ path, loaded }: { path: string; loaded: PageFile }) {
-  const { vault } = window.folio;
-  const [state, setState] = useState<SaveState>("saved");
+function Board({ session }: { session: Session }) {
   const [api, setApi] = useState<ExcalidrawImperativeAPI | null>(null);
   const { eraserSide } = useSettings();
   const host = useRef<HTMLDivElement>(null);
   const [showHistory, setShowHistory] = useState(false);
   const [showExport, setShowExport] = useState(false);
-  const current = useRef({ path, api });
-  current.current = { path, api };
-
-  // Everything that lives as long as this document is open.
-  const [board] = useState(() => {
-    const images = new ImageStore();
-    const elements = restoreElements(loaded.elements, null);
-    let last = loaded; // what's on disk, or on its way there
-    let seen = fingerprint(elements, loaded.appState.viewBackgroundColor);
-
-    const saver = createSaver({
-      onState: setState,
-      async write(page) {
-        const { path, api } = current.current;
-        // Images first, so a page never refers to one that isn't there.
-        await images.save(path, page.elements, api?.getFiles() ?? {});
-        await vault.writePage(path, page);
-      },
-    });
-
-    return {
-      saver,
-      images,
-      initialData: { elements, appState: { ...loaded.appState, ...rememberedPen(), theme: currentTheme() }, libraryItems: loadLibrary(), scrollToContent: true } satisfies ExcalidrawInitialDataState,
-      changed(elements: readonly ExcalidrawElement[], background: string) {
-        const now = fingerprint(elements, background);
-        if (now === seen) return;
-        seen = now;
-        last = { ...last, elements: keepDeleted(last.elements, elements), appState: { viewBackgroundColor: background } };
-        saver.changed(last);
-      },
-      /** Something else changed the file: combine it with what's on the canvas. */
-      async changedOutside() {
-        const { path, api } = current.current;
-        if (!api) return;
-        const remote = await vault.readPage(path, loaded.folio.id);
-        const files = await images.load(path, remote.elements, api.getFiles());
-        // Read the canvas only now: it may have changed while the file was loading.
-        const local = api.getSceneElementsIncludingDeleted();
-        const merged = reconcileElements(local, restoreElements(remote.elements, null) as unknown as Remote, api.getAppState());
-        api.addFiles(files);
-        api.updateScene({ elements: merged, captureUpdate: CaptureUpdateAction.NEVER });
-      },
-      async restore(version: PageFile) {
-        const { path, api } = current.current;
-        if (!api) return;
-        // What's here now goes into the history first, so restoring can be undone there too.
-        await saver.flush();
-        await vault.recordVersion(path, loaded.folio.id);
-        api.addFiles(await images.load(path, version.elements, api.getFiles()));
-        api.updateScene({
-          elements: restoreVersion(api.getSceneElementsIncludingDeleted(), restoreElements(version.elements, null)),
-          appState: { viewBackgroundColor: version.appState.viewBackgroundColor },
-          captureUpdate: CaptureUpdateAction.IMMEDIATELY,
-        });
-        await saver.flush();
-      },
-    };
-  });
-
-  useEffect(() => {
-    const save = () => void board.saver.flush().catch(() => {});
-    const forget = setOpenBoard(() => board.saver.flush());
-    addEventListener("blur", save);
-    return () => {
-      removeEventListener("blur", save);
-      forget();
-      save();
-    };
-  }, []);
-
-  useEffect(
+  const [initialData] = useState(
     () =>
-      vault.onChange((paths) => {
-        if (!paths.includes(`${current.current.path}/pages/${loaded.folio.id}.json`)) return;
-        // A half-written file fails to load; the next change report brings the rest.
-        board.changedOutside().catch(() => {});
-      }),
-    [],
+      ({
+        elements: session.shapes(),
+        appState: { ...session.page.appState, ...rememberedPen(), theme: currentTheme() },
+        libraryItems: loadLibrary(),
+        scrollToContent: true,
+      }) satisfies ExcalidrawInitialDataState,
   );
-
-  useEffect(() => (api ? attachPenInput(host.current!, api, currentSettings) : undefined), [api]);
 
   useEffect(() => {
     if (!api) return;
-    void board.images.load(path, loaded.elements).then((files) => api.addFiles(files));
+    session.attach(api);
+    void session.images.load(session.path, session.page.elements).then((files) => api.addFiles(files));
     if (window.folio.isTest) (window as unknown as { __excalidraw: ExcalidrawImperativeAPI }).__excalidraw = api;
+
+    const save = () => void session.flush().catch(() => {});
+    // A half-written file fails to load; the next change or save tries again.
+    const check = () => void session.check().catch(() => {});
+    const forget = window.folio.vault.onChange((paths) => {
+      if (paths.includes(`${session.path}/pages/${session.page.folio.id}.json`)) check();
+    });
+    addEventListener("blur", save);
+    addEventListener("focus", check);
+    return () => {
+      removeEventListener("blur", save);
+      removeEventListener("focus", check);
+      forget();
+      session.detach(api);
+    };
   }, [api]);
+
+  useEffect(() => (api ? attachPenInput(host.current!, api, currentSettings) : undefined), [api]);
 
   return (
     <div className="board" ref={host}>
       <Excalidraw
         excalidrawAPI={setApi}
-        initialData={board.initialData}
-        onChange={(elements, appState) => {
+        initialData={initialData}
+        onChange={(elements, appState, files) => {
           chooseTheme(appState.theme);
           rememberPen(appState);
           if (appState.openDialog?.name === "imageExport") {
@@ -173,9 +105,13 @@ function Board({ path, loaded }: { path: string; loaded: PageFile }) {
             api?.updateScene({ appState: { openDialog: null } });
             setShowExport(true);
           }
-          if (!appState.isLoading) board.changed(elements, appState.viewBackgroundColor);
+          if (!appState.isLoading) session.changed(elements, appState.viewBackgroundColor, files);
         }}
         onLibraryChange={saveLibrary}
+        onLinkOpen={(element, event) => {
+          event.preventDefault(); // Excalidraw would open some links in place of the app
+          if (/^(https?|mailto):/i.test(element.link ?? "")) window.open(element.link!);
+        }}
         // Shortcuts work right away, without clicking the canvas first.
         handleKeyboardGlobally
         autoFocus
@@ -196,19 +132,14 @@ function Board({ path, loaded }: { path: string; loaded: PageFile }) {
         </MainMenu>
       </Excalidraw>
       {api && <HoldEraser api={api} side={eraserSide} />}
-      {showExport && api && <ExportDialog api={api} name={path.split("/").at(-1)!.replace(/\.folio$/, "")} onClose={() => setShowExport(false)} />}
+      {showExport && api && <ExportDialog api={api} name={session.name} onClose={() => setShowExport(false)} />}
       {showHistory && (
         <HistoryDialog
-          pageId={loaded.folio.id}
-          loadImages={(version) => board.images.load(path, version.elements)}
-          onRestore={board.restore}
+          pageId={session.page.folio.id}
+          loadImages={(version) => session.images.load(session.path, version.elements)}
+          onRestore={(version) => session.restore(version)}
           onClose={() => setShowHistory(false)}
         />
-      )}
-      {state === "failed" && (
-        <p className="save-problem" role="alert">
-          Couldn't save your last changes. Trying again…
-        </p>
       )}
     </div>
   );
