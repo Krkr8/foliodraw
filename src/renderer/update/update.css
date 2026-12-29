@@ -1,0 +1,31 @@
+.update-banner {
+  position: fixed;
+  z-index: 50;
+  right: 16px;
+  bottom: 72px;
+  width: min(360px, calc(100vw - 32px));
+  box-sizing: border-box;
+  padding: 14px 16px;
+  border: 1px solid var(--ui-border);
+  border-radius: 10px;
+  background: var(--ui-surface);
+  color: var(--ui-text);
+  box-shadow: 0 4px 20px rgb(0 0 0 / 0.15);
+}
+.update-banner p {
+  margin: 0;
+}
+.update-banner pre {
+  max-height: 200px;
+  margin: 10px 0 0;
+  overflow: auto;
+  font: inherit;
+  white-space: pre-wrap;
+}
+.update-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: 12px;
+}
