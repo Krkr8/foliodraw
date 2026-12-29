@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import type { Settings } from "../../shared/settings";
+import { ERASER_SIZES, type Settings } from "../../shared/settings";
 import type { UpdateStatus } from "../../shared/update";
 import { Dialog } from "../Dialog";
 import { changeSettings, useSettings } from "./useSettings";
@@ -36,6 +36,17 @@ export function SettingsDialog({ vault, onVault, onClose }: { vault: string; onV
         <h3>Pen and touch</h3>
         {toggle("sideButtonErases", "Side button erases", "Hold the button on your pen while you move it over what should go.")}
         {toggle("fingerScrolls", "One finger scrolls", "While the pen or eraser is active. Two fingers always zoom.")}
+        {toggle("partialErase", "Erase only what the eraser touches", "Works on handwriting. When it's off, whole strokes and shapes go at once.")}
+        <label className="setting-row">
+          <span>Eraser size</span>
+          <input
+            type="range"
+            {...ERASER_SIZES}
+            disabled={!settings.partialErase}
+            value={settings.eraserSize}
+            onChange={(event) => void changeSettings({ eraserSize: event.target.valueAsNumber })}
+          />
+        </label>
         <fieldset className="setting-choice">
           <legend>“Hold to erase” button</legend>
           {(["left", "right"] as const).map((side) => (

@@ -1,8 +1,11 @@
 import type { ExcalidrawImperativeAPI, NormalizedZoomValue } from "@excalidraw/excalidraw/types";
+import { createPartialEraser } from "./partialEraser";
 
 export interface PenOptions {
   sideButtonErases: boolean;
   fingerScrolls: boolean;
+  partialErase: boolean;
+  eraserSize: number;
 }
 
 /** `PointerEvent.button` for a pen's eraser end. Excalidraw erases with it and then goes back to the last tool. */
@@ -23,7 +26,7 @@ const ours = new WeakSet<Event>();
 
 /**
  * Adds to Excalidraw what it doesn't do with pens and fingers itself: the side
- * button erases, and fingers only move the page while a drawing tool is active.
+ * button erases, the eraser can remove parts of strokes, and fingers only move the page while a drawing tool is active.
  * It sees the events before Excalidraw does.
  */
 export function attachPenInput(host: HTMLElement, api: ExcalidrawImperativeAPI, options: () => PenOptions): () => void {
@@ -36,7 +39,11 @@ export function attachPenInput(host: HTMLElement, api: ExcalidrawImperativeAPI, 
     event.preventDefault();
   };
 
-  // --- The side button ---
+  /** Erases parts of strokes. Excalidraw's own eraser, for whole shapes, stays out of it then. */
+  const eraser = createPartialEraser(host, api, () => options().eraserSize);
+  const cutsStrokes = () => options().partialErase && api.getAppState().activeTool.type === "eraser";
+
+  // --- The pen ---
 
   let pen: "up" | "writing" | "erasing" = "up";
   let lastPen = -Infinity;
@@ -63,7 +70,8 @@ export function attachPenInput(host: HTMLElement, api: ExcalidrawImperativeAPI, 
   };
   const stopErasing = (like: PointerEvent) => {
     pen = "up";
-    send("pointerup", like, host.querySelector("canvas.interactive") ?? host);
+    if (eraser.active) eraser.end();
+    else send("pointerup", like, host.querySelector("canvas.interactive") ?? host);
   };
 
   const onPen = (event: PointerEvent) => {
@@ -78,6 +86,9 @@ export function attachPenInput(host: HTMLElement, api: ExcalidrawImperativeAPI, 
       if (!touching) {
         stop(event);
         stopErasing(event);
+      } else if (eraser.active) {
+        stop(event);
+        eraser.move(event);
       } else if (event.type === "pointerdown") {
         stop(event); // the tip or the other button, while already erasing
       }
@@ -88,16 +99,19 @@ export function attachPenInput(host: HTMLElement, api: ExcalidrawImperativeAPI, 
       if (!touching) pen = "up";
       return;
     }
-    const side = (event.buttons & SIDE_BUTTONS) !== 0;
-    if (!side || !options().sideButtonErases || !onCanvas(event)) {
-      if (touching && event.type === "pointerdown") pen = "writing";
+    const side = (event.buttons & SIDE_BUTTONS) !== 0 && options().sideButtonErases;
+    const end = (event.buttons & ERASER_BUTTONS) !== 0;
+    const pressed = event.type === "pointerdown";
+    if (!onCanvas(event) || !(side || (end && options().partialErase) || (pressed && cutsStrokes()))) {
+      if (touching && pressed) pen = "writing";
       return;
     }
     if (touching) {
       stop(event);
       pen = "erasing";
-      send("pointerdown", event, event.target!);
-    } else if (event.type === "pointerdown") {
+      if (options().partialErase) eraser.start(event);
+      else send("pointerdown", event, event.target!);
+    } else if (pressed) {
       stop(event); // pressed while hovering: wait until the pen touches
     }
   };
@@ -134,7 +148,11 @@ export function attachPenInput(host: HTMLElement, api: ExcalidrawImperativeAPI, 
     grip = { zoom: view.zoom, distance, scene: { x: x / view.zoom - view.scrollX, y: y / view.zoom - view.scrollY } };
   };
   /** Keeps the point that was between the fingers between them. */
-  const follow = () => {
+  const follow = (event: PointerEvent) => {
+    if (eraser.active) {
+      eraser.move(event);
+      return;
+    }
     if (!grip || (fingers.size === 1 && !options().fingerScrolls)) return;
     const { x, y, distance } = measure();
     const zoom = grip.distance ? Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, (grip.zoom * distance) / grip.distance)) : grip.zoom;
@@ -162,7 +180,9 @@ export function attachPenInput(host: HTMLElement, api: ExcalidrawImperativeAPI, 
     const { pointerId, clientX: x, clientY: y } = event;
     if (event.type === "pointerdown") {
       if (!onCanvas(event)) return;
-      const drawing = drawingWithPen();
+      const { penMode } = api.getAppState();
+      const erases = !penMode && cutsStrokes(); // without a pen, one finger is the eraser
+      const drawing = drawingWithPen() || erases;
       if (!drawing && pen === "up") return;
       stop(event);
       hidden.add(pointerId);
@@ -174,6 +194,8 @@ export function attachPenInput(host: HTMLElement, api: ExcalidrawImperativeAPI, 
       }
       fingers.set(pointerId, { x, y });
       takeGrip();
+      if (fingers.size === 2) eraser.end();
+      else if (erases) eraser.start(event);
       return;
     }
     if (!hidden.has(pointerId)) return;
@@ -181,17 +203,40 @@ export function attachPenInput(host: HTMLElement, api: ExcalidrawImperativeAPI, 
     if (event.type === "pointermove") {
       if (!fingers.has(pointerId)) return;
       fingers.set(pointerId, { x, y });
-      follow();
+      follow(event);
       return;
     }
     hidden.delete(pointerId);
-    if (fingers.delete(pointerId)) takeGrip();
+    if (!fingers.delete(pointerId)) return;
+    eraser.end();
+    takeGrip();
+  };
+
+  // --- The mouse ---
+
+  let space = false; // held to move the page
+  listen("keydown", (event) => void (event.code === "Space" && (space = true)));
+  listen("keyup", (event) => void (event.code === "Space" && (space = false)));
+
+  const onMouse = (event: PointerEvent) => {
+    if (event.type === "pointerdown") {
+      if (event.button !== 0 || space || !onCanvas(event) || !cutsStrokes()) return;
+      eraser.start(event);
+    } else if (!eraser.active) {
+      return;
+    } else if (event.type === "pointermove" && event.buttons & 1) {
+      eraser.move(event);
+    } else {
+      eraser.end();
+    }
+    stop(event);
   };
 
   const onPointer = (event: PointerEvent) => {
     if (ours.has(event)) return;
     if (event.pointerType === "pen") onPen(event);
     else if (event.pointerType === "touch") onTouch(event);
+    else onMouse(event);
   };
   for (const type of ["pointerdown", "pointermove", "pointerup", "pointercancel"] as const) listen(type, onPointer);
 
@@ -205,10 +250,13 @@ export function attachPenInput(host: HTMLElement, api: ExcalidrawImperativeAPI, 
     if (event.target !== window) return;
     dropFingers();
     hidden.clear();
+    space = false;
     if (pen === "erasing" && lastEvent) stopErasing(lastEvent);
+    eraser.end();
   });
 
   return () => {
+    eraser.end();
     clearTimeout(settle);
     cleanup.abort();
   };
