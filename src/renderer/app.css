@@ -66,6 +66,7 @@ button.primary:not(.excalidraw *):hover {
 }
 .editor {
   position: relative;
+  container-type: inline-size;
   flex: 1;
   min-width: 0;
 }

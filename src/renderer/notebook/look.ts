@@ -36,6 +36,13 @@ export function startAt(slots: readonly Slot[], place: Place | null, { width }: 
   return { zoom, scrollX: width / 2 / zoom, scrollY: page ? -(page.y + place.y) : ABOVE / zoom };
 }
 
+/** Where to scroll to show a page: its top below the toolbar, or all of it in the middle if it fits. */
+export function scrollTo({ y, height: page }: Slot, { zoom, height }: Pick<Look, "zoom" | "height">): number {
+  const top = ABOVE / zoom;
+  const middle = (height / zoom - page) / 2;
+  return Math.max(top, middle) - y;
+}
+
 const between = (low: number, value: number, high: number) => Math.min(high, Math.max(low, value));
 
 /** Endless space around the pages would only be a place to get lost in. */
@@ -43,8 +50,8 @@ export function keepInReach(slots: readonly Slot[], { scrollX, scrollY, zoom, wi
   const half = widest(slots) / 2;
   const right = width / zoom - half;
   const last = slots.at(-1)!;
-  const end = (height - BELOW) / zoom - (last.y + last.height);
-  const top = ABOVE / zoom;
+  const end = Math.min((height - BELOW) / zoom - last.height, scrollTo(last, { zoom, height }) + last.y) - last.y;
+  const top = scrollTo(slots[0]!, { zoom, height });
   return {
     scrollX: between(Math.min(half, right - BESIDE / zoom), scrollX, Math.max(right, half + BESIDE / zoom)),
     scrollY: between(Math.min(end, top), scrollY, top),

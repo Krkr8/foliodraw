@@ -1,4 +1,4 @@
-// Starts a packaged app with temporary data and makes a whiteboard:
+// Starts a packaged app with temporary data and makes a whiteboard and a notebook:
 //   node tool/smoke.mjs <executable>
 import { _electron } from "@playwright/test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -33,6 +33,11 @@ try {
   await page.keyboard.type("Smoke");
   await page.keyboard.press("Enter");
   await page.waitForFunction(() => window.__excalidraw && document.querySelector("canvas.interactive"), null, { timeout: 30_000 });
+  await page.getByRole("button", { name: "New notebook" }).first().click();
+  await page.keyboard.type("Pages");
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "Add page" }).click();
+  await page.waitForFunction(() => document.querySelector("[data-page='2 / 2']"), null, { timeout: 30_000 });
   console.log(`OK: FolioDraw ${await app.evaluate(({ app }) => app.getVersion())} started`);
 } catch (error) {
   console.error(`FAILED: ${error.message}`);

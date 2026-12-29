@@ -1,0 +1,229 @@
+import { expect, test, type Page } from "@playwright/test";
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { Vault } from "../../src/main/vault/vault";
+import { launchApp, tempDir } from "./app";
+import { drawRectangle } from "./draw";
+import { goTo, live, onScreen, pagesOnDisk, stroke } from "./pages";
+import { sendPointer } from "./pointer";
+
+const bar = (page: Page) => page.getByRole("toolbar", { name: "Pages" });
+const at = async (page: Page, text: string) => expect(bar(page)).toHaveAttribute("data-page", text);
+const button = (page: Page, name: string) => bar(page).getByRole("button", { name, exact: true });
+const menu = async (page: Page, entry: string) => {
+  await button(page, "Page menu").click();
+  await page.getByRole("menuitem", { name: entry, exact: true }).click();
+};
+const counts = async (vault: string) => (await pagesOnDisk(vault)).map((page) => live(page).length);
+/** Waits until a page's top is in the upper half of the window. */
+const isShown = (page: Page, number: number) => expect.poll(async () => Math.round((await onScreen(page, number, 0, 0)).y)).toBeLessThan(380);
+
+/** Pages 1, 2, 3 with 1, 2 and 3 strokes. */
+async function withThree() {
+  const vault = await tempDir();
+  const launched = await launchApp({ vault, notebook: 3 });
+  for (const number of [1, 2, 3]) {
+    await goTo(launched.page, number);
+    for (let i = 0; i < number; i++) await stroke(launched.page, number, [100, 100 + i * 60], [300, 130 + i * 60]);
+  }
+  await expect.poll(() => counts(vault)).toEqual([1, 2, 3]);
+  await launched.page.keyboard.press("v");
+  await goTo(launched.page, 1);
+  return { vault, ...launched };
+}
+
+test("makes a notebook from the sidebar", async () => {
+  const vault = await tempDir();
+  const { page, close } = await launchApp({ vault });
+  await page.getByRole("tree").click({ button: "right", position: { x: 100, y: 200 } });
+  await page.getByRole("menuitem", { name: "New notebook" }).click();
+  await page.keyboard.type("Physics");
+  await page.keyboard.press("Enter");
+  await at(page, "1 / 1");
+  await expect(page.locator("canvas.paper")).toBeVisible();
+  const icon = (name: string) => page.getByRole("treeitem", { name }).locator("svg").innerHTML();
+  expect(await icon("Physics")).not.toBe(await icon("Test"));
+  await page.keyboard.press("Control+Shift+N");
+  await page.keyboard.type("Maths");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("treeitem", { name: "Maths" })).toHaveAttribute("aria-selected", "true");
+  await close();
+  expect((await new Vault(vault, "x").tree()).map((node) => [node.name, node.type === "document" && node.kind])).toEqual([["Maths", "notebook"], ["Physics", "notebook"], ["Test", "whiteboard"]]);
+});
+
+test("turns pages, and adds one after the last", async () => {
+  const { page, close } = await launchApp({ notebook: 2 });
+  await at(page, "1 / 2");
+  await expect(button(page, "Previous page")).toBeDisabled();
+  await button(page, "Next page").click();
+  await at(page, "2 / 2");
+  await isShown(page, 2);
+  await button(page, "Add page").click();
+  await at(page, "3 / 3");
+  await isShown(page, 3);
+  await button(page, "Previous page").click();
+  await at(page, "2 / 3");
+  // The number can be typed too.
+  await bar(page).getByRole("textbox", { name: "Page" }).fill("3");
+  await page.keyboard.press("Enter");
+  await at(page, "3 / 3");
+  await bar(page).getByRole("textbox", { name: "Page" }).fill("99");
+  await page.keyboard.press("Enter");
+  await at(page, "3 / 3");
+  await close();
+});
+
+test("turns pages with the keyboard, in the direction of the writing", async () => {
+  const { vault, page, close } = await withThree();
+  await page.keyboard.press("ArrowRight");
+  await at(page, "2 / 3");
+  await page.keyboard.press("ArrowLeft");
+  await at(page, "1 / 3");
+  const places = async () => [(await button(page, "Previous page").boundingBox())!.x, (await button(page, "Next page").boundingBox())!.x];
+  const [before, after] = await places();
+  expect(before!).toBeLessThan(after!);
+
+  await menu(page, "Paper and margin…");
+  const dialog = page.getByRole("dialog", { name: "Paper and margin" });
+  await dialog.getByRole("radio", { name: "Right" }).check();
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect.poll(async () => (await places())[0]! > (await places())[1]!).toBe(true);
+  await page.keyboard.press("ArrowLeft");
+  await at(page, "2 / 3");
+  await page.keyboard.press("ArrowRight");
+  await at(page, "1 / 3");
+  await page.keyboard.press("PageDown");
+  await at(page, "2 / 3");
+  await page.keyboard.press("PageUp");
+  await at(page, "1 / 3");
+
+  // With something selected, the arrow keys move it.
+  const y = () => page.evaluate(() => window.__excalidraw.getSceneElements()[0]!.x);
+  const x = await y();
+  await page.keyboard.press("Control+a");
+  await page.keyboard.press("ArrowLeft");
+  await expect.poll(y).toBeLessThan(x);
+  await at(page, "1 / 3");
+  await close();
+  expect((await new Vault(vault, "x").open("Test.folio")).document.notebook!.side.v).toBe("right");
+});
+
+test("typing text and names never turns pages", async () => {
+  const { page, close } = await launchApp({ notebook: 2 });
+  await page.keyboard.press("t");
+  const { x, y } = await onScreen(page, 1, 200, 200);
+  await page.mouse.click(x, y);
+  await page.keyboard.type("ab");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("PageDown");
+  await at(page, "1 / 2");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await page.getByRole("treeitem", { name: "Test" }).focus();
+  await page.keyboard.press("ArrowRight");
+  await page.waitForTimeout(300);
+  await at(page, "1 / 2");
+  await close();
+});
+
+test("adds, moves and deletes pages, each with what's on it", async () => {
+  const { vault, page, close } = await withThree();
+  await menu(page, "Add page after");
+  await at(page, "2 / 4");
+  await expect.poll(() => counts(vault)).toEqual([1, 0, 2, 3]);
+  await stroke(page, 2, [100, 100], [200, 100]);
+  await page.keyboard.press("v");
+  await menu(page, "Move up");
+  await at(page, "1 / 4");
+  await expect.poll(async () => (await new Vault(vault, "x").open("Test.folio")).pages.length).toBe(4);
+  await menu(page, "Add page before");
+  await at(page, "1 / 5");
+  await expect.poll(() => counts(vault)).toEqual([0, 1, 1, 2, 3]);
+  await goTo(page, 4);
+  await menu(page, "Move down");
+  await at(page, "5 / 5");
+  await expect.poll(() => counts(vault)).toEqual([0, 1, 1, 3, 2]);
+
+  await menu(page, "Delete page");
+  await at(page, "4 / 4");
+  await expect.poll(() => counts(vault)).toEqual([0, 1, 1, 3]);
+  await page.getByRole("status", { name: "Deleted" }).getByRole("button", { name: "Undo" }).click();
+  await at(page, "5 / 5");
+  await expect.poll(() => counts(vault)).toEqual([0, 1, 1, 3, 2]);
+  await expect(page.getByRole("status", { name: "Deleted" })).toBeHidden();
+  await close();
+  expect(await counts(vault)).toEqual([0, 1, 1, 3, 2]);
+});
+
+test("the only page can't be deleted", async () => {
+  const { page, close } = await launchApp({ notebook: 1 });
+  await button(page, "Page menu").click();
+  await expect(page.getByRole("menuitem", { name: "Add page after" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Delete page" })).toHaveCount(0);
+  await close();
+});
+
+test("changes the paper of the notebook, of one page, and the size of new ones", async () => {
+  const [vault, userData] = [await tempDir(), await tempDir()];
+  await writeFile(join(userData, "settings.json"), JSON.stringify({ vault, recent: ["Test.folio"] }));
+  await (await launchApp({ vault, notebook: 2 })).close();
+  const { page, close } = await launchApp({ userData });
+  const picture = () => page.evaluate(() => document.querySelector<HTMLCanvasElement>("canvas.paper")!.toDataURL().length);
+  const grid = await picture();
+  await menu(page, "Paper and margin…");
+  const dialog = page.getByRole("dialog", { name: "Paper and margin" });
+  await dialog.getByRole("radio", { name: "Lines" }).check();
+  await expect.poll(picture).not.toBe(grid);
+  const lines = await picture();
+  await dialog.getByRole("combobox", { name: "Paper of page 1" }).selectOption({ label: "Blank" });
+  await expect.poll(picture).toBeLessThan(lines);
+  await dialog.getByRole("combobox", { name: "Size of new pages" }).selectOption({ label: "Letter" });
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await menu(page, "Add page after");
+  await at(page, "2 / 3");
+  await close();
+  const { document: settings, pages } = await new Vault(vault, "x").open("Test.folio");
+  expect(settings.notebook).toMatchObject({ paper: { v: "lines" }, size: { v: { width: 816, height: 1056 } } });
+  expect(pages.map(({ paper, size }) => [paper!.v, size!.v.width])).toEqual([["blank", 794], [null, 816], [null, 794]]);
+
+  const second = await launchApp({ userData });
+  await menu(second.page, "Paper and margin…");
+  await expect(second.page.getByRole("radio", { name: "Lines" })).toBeChecked();
+  await second.close();
+});
+
+test("controls are large enough for a finger and work with one", async () => {
+  const { page, close } = await launchApp({ notebook: 2 });
+  for (const control of await bar(page).locator("button, input").all()) {
+    const { width, height } = (await control.boundingBox())!;
+    expect(Math.min(width, height)).toBeGreaterThanOrEqual(40);
+    expect((await control.getAttribute("aria-label"))?.length).toBeGreaterThan(2);
+  }
+  const { x, y, width, height } = (await button(page, "Next page").boundingBox())!;
+  const finger = { x: x + width / 2, y: y + height / 2, kind: "touch" as const };
+  await sendPointer(page, "down", finger);
+  await sendPointer(page, "up", finger);
+  await at(page, "2 / 2");
+  // Shortcuts for drawing still work after using the bar.
+  await drawRectangle(page);
+  await expect.poll(() => page.evaluate(() => window.__excalidraw.getSceneElements().map((e) => e.type))).toEqual(["rectangle"]);
+  await close();
+});
+
+test("messages don't cover the page bar in a small window", async () => {
+  const { app, page, close } = await launchApp({ notebook: 2 });
+  await page.getByRole("button", { name: "Hide files" }).click();
+  await expect
+    .poll(async () => {
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setSize(640, 700));
+      return page.evaluate(() => innerWidth);
+    })
+    .toBeLessThanOrEqual(640);
+  await menu(page, "Delete page");
+  const message = (await page.getByRole("status", { name: "Deleted" }).boundingBox())!;
+  const pages = (await bar(page).boundingBox())!;
+  expect(message.y + message.height).toBeLessThanOrEqual(pages.y);
+  await button(page, "Add page").click();
+  await at(page, "2 / 2");
+  await close();
+});

@@ -1,9 +1,9 @@
 import { Fragment, useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
-import type { TreeNode } from "../../shared/types";
-import { ChevronIcon } from "../icons";
+import type { DocumentKind, TreeNode } from "../../shared/types";
+import { ChevronIcon, NotebookIcon, WhiteboardIcon } from "../icons";
 import { NameField } from "./NameField";
 
-export type Editing = { type: "new"; kind: "folder" | "document"; parent: string } | { type: "rename"; path: string };
+export type Editing = { type: "new"; kind: "folder" | DocumentKind; parent: string } | { type: "rename"; path: string };
 
 interface Props {
   nodes: TreeNode[];
@@ -170,7 +170,7 @@ export function Tree(props: Props) {
                 props.onMenu(node, { x: event.clientX, y: event.clientY });
               }}
             >
-              <span className="tree-chevron">{isFolder && <ChevronIcon />}</span>
+              <span className="tree-icon">{isFolder ? <ChevronIcon /> : node.kind === "notebook" ? <NotebookIcon /> : <WhiteboardIcon />}</span>
               <bdi>{node.name}</bdi>
             </div>
             {newField(node.path, level + 1)}

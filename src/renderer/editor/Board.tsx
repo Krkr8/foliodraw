@@ -25,13 +25,15 @@ interface Props {
   page(): Session | undefined;
   /** False if the pages are drawn behind the canvas, so it has no background of its own. */
   hasBackground: boolean;
+  /** More entries for the main menu. */
+  menu?: ReactNode;
   /** Lies behind the canvas. */
   behind?: ReactNode;
   children?: ReactNode;
 }
 
 /** Excalidraw with everything FolioDraw adds to it, for whiteboards and notebooks. */
-export function Board({ start, onReady, onChange, name, page, hasBackground, behind, children }: Props) {
+export function Board({ start, onReady, onChange, name, page, hasBackground, menu, behind, children }: Props) {
   const [api, setApi] = useState<ExcalidrawImperativeAPI | null>(null);
   /** Excalidraw sets itself up with the start data first; before that, it would replace what's put on it. */
   const [ready, setReady] = useState(false);
@@ -85,6 +87,7 @@ export function Board({ start, onReady, onChange, name, page, hasBackground, beh
           <MainMenu.Item icon={<ExportIcon />} shortcut="Ctrl+Shift+E" onSelect={() => setShowExport(true)}>
             Export…
           </MainMenu.Item>
+          {menu}
           <MainMenu.DefaultItems.SearchMenu />
           <MainMenu.Item icon={<HistoryIcon />} onSelect={() => setHistoryOf(page())}>Version history</MainMenu.Item>
           <MainMenu.DefaultItems.Help />
