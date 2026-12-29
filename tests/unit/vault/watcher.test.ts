@@ -1,0 +1,46 @@
+import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
+import { expect, it, onTestFinished } from "vitest";
+import { Vault } from "../../../src/main/vault/vault";
+import { watchVault } from "../../../src/main/vault/watcher";
+
+async function setup() {
+  const root = await mkdtemp(join(tmpdir(), "foliodraw-watch-"));
+  const vault = new Vault(root, "device-1");
+  const path = await vault.createDocument("", "Ideas");
+  await wait(100);
+  const seen: string[][] = [];
+  const stop = watchVault(vault, (paths) => seen.push(paths));
+  onTestFinished(async () => {
+    stop();
+    await rm(root, { recursive: true, force: true, maxRetries: 5 });
+  });
+  await wait(300);
+  seen.length = 0;
+  const page = (await vault.open(path)).pages[0]!;
+  return { root, vault, path, page, seen, pagePath: `${path}/pages/${page.folio.id}.json` };
+}
+
+it("doesn't report pages FolioDraw saved itself", async () => {
+  const { vault, path, page, seen } = await setup();
+  await vault.writePage(path, { ...page, appState: { viewBackgroundColor: "#eeeeee" } });
+  await wait(600);
+  expect(seen.flat()).toEqual([]);
+});
+
+it("reports a page changed by something else, right after our own save", async () => {
+  const { root, vault, path, page, seen, pagePath } = await setup();
+  await vault.writePage(path, page);
+  const text = await readFile(join(root, pagePath), "utf8");
+  await writeFile(join(root, pagePath), text.replace("#ffffff", "#000000"));
+  await expect.poll(() => seen.flat(), { timeout: 2000 }).toContain(pagePath);
+});
+
+it("reports a document copied in from outside", async () => {
+  const { root, path, seen } = await setup();
+  await cp(join(root, path), join(root, "Copy.folio"), { recursive: true });
+  await expect.poll(() => seen.flat().some((changed) => changed.startsWith("Copy.folio")), { timeout: 2000 }).toBe(true);
+  expect(seen.flat().some((changed) => changed.split("/").some((part) => part.startsWith(".")))).toBe(false);
+});

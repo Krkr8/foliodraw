@@ -1,0 +1,214 @@
+import { useEffect, useState } from "react";
+import type { FolderNode, TreeNode } from "../../shared/types";
+import { Dialog } from "../Dialog";
+import { FilesIcon, NewFolderIcon, NewWhiteboardIcon, SearchIcon } from "../icons";
+import { useStored } from "../stored";
+import { Menu, type MenuEntry } from "./Menu";
+import { Picker } from "./Picker";
+import { Tree, type Editing } from "./Tree";
+import "./sidebar.css";
+
+interface Props {
+  vaultName: string;
+  nodes: TreeNode[];
+  openPath: string | null;
+  onOpen(path: string | null): void;
+  /** The items changed; loads them again. */
+  onChanged(): Promise<void>;
+  /** Moves or renames; follows the open document. */
+  onRelocate(from: string, to: string): void;
+  /** Goes up when something outside asks for a new whiteboard. */
+  newWhiteboard: number;
+}
+
+const parentOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
+const all = (nodes: TreeNode[]): TreeNode[] => nodes.flatMap((node) => [node, ...(node.type === "folder" ? all(node.children) : [])]);
+
+export function Sidebar({ vaultName, nodes, openPath, onOpen, onChanged, onRelocate, newWhiteboard }: Props) {
+  const { vault } = window.folio;
+  const [shown, setShown] = useStored("sidebar", true);
+  const [open, setOpen] = useStored<string[]>("expanded", []);
+  const [editing, setEditing] = useState<Editing | null>(null);
+  const [menu, setMenu] = useState<{ node: TreeNode | null; at: { x: number; y: number } } | null>(null);
+  const [deleting, setDeleting] = useState<TreeNode | null>(null);
+  const [picker, setPicker] = useState<{ type: "open"; recent: string[] } | { type: "move"; node: TreeNode } | null>(null);
+  const [problem, setProblem] = useState("");
+
+  const everything = all(nodes);
+  const expand = (path: string) => {
+    const parents: string[] = [];
+    for (let folder = path; folder; folder = parentOf(folder)) parents.push(folder);
+    setOpen([...new Set([...open, ...parents])]);
+  };
+  const attempt = async (action: () => Promise<unknown>) => {
+    try {
+      setProblem("");
+      await action();
+    } catch (error) {
+      setProblem((error as Error).message);
+    }
+    await onChanged();
+  };
+
+  const startNew = (kind: "folder" | "document", parent = "") => {
+    setShown(true);
+    if (parent) expand(parent);
+    setEditing({ type: "new", kind, parent });
+  };
+  const quickOpen = async () => setPicker({ type: "open", recent: await vault.recent() });
+
+  useEffect(() => {
+    if (newWhiteboard > 0) startNew("document");
+  }, [newWhiteboard]);
+
+  // The open document is always visible in the tree.
+  useEffect(() => {
+    if (openPath && parentOf(openPath)) expand(parentOf(openPath));
+  }, [openPath]);
+
+  useEffect(() => {
+    const shortcuts = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey || document.querySelector("dialog[open]")) return;
+      if (event.code === "KeyN") startNew("document");
+      else if (event.code === "KeyP") void quickOpen();
+      else return;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    addEventListener("keydown", shortcuts, true);
+    return () => removeEventListener("keydown", shortcuts, true);
+  });
+
+  const saveName = async (name: string) => {
+    if (!editing) return;
+    if (editing.type === "rename") {
+      const to = await vault.rename(editing.path, name);
+      setOpen(open.map((path) => (path === editing.path || path.startsWith(`${editing.path}/`) ? to + path.slice(editing.path.length) : path)));
+      onRelocate(editing.path, to);
+      await onChanged();
+    } else if (editing.kind === "folder") {
+      await vault.createFolder(editing.parent, name);
+      await onChanged();
+    } else {
+      const path = await vault.createDocument(editing.parent, name);
+      await onChanged();
+      onOpen(path);
+    }
+    setEditing(null);
+  };
+
+  const move = (path: string, folder: string) =>
+    attempt(async () => {
+      const to = await vault.move(path, folder);
+      onRelocate(path, to);
+      if (folder) expand(folder);
+    });
+
+  const entries = (node: TreeNode | null): MenuEntry[] => {
+    const inFolder = node?.type === "folder" ? node.path : node ? parentOf(node.path) : "";
+    return [
+      { label: "New whiteboard", action: () => startNew("document", inFolder) },
+      { label: "New folder", action: () => startNew("folder", inFolder) },
+      ...(node
+        ? [
+            { label: "Rename", action: () => setEditing({ type: "rename", path: node.path }) },
+            { label: "Move to…", action: () => setPicker({ type: "move", node }) },
+            { label: "Delete", danger: true, action: () => setDeleting(node) },
+          ]
+        : []),
+    ];
+  };
+
+  const openItems = (recent: string[]) => {
+    const documents = everything.filter((node) => node.type === "document");
+    const opened = recent.flatMap((path) => documents.filter((node) => node.path === path));
+    const others = documents.filter((node) => !opened.includes(node)).sort((a, b) => b.modified - a.modified);
+    return [...opened, ...others].map((node) => ({ name: node.name, path: node.path, place: parentOf(node.path) }));
+  };
+  const folderItems = (node: TreeNode) => [
+    { name: "Top level", path: "" },
+    ...everything
+      .filter((folder): folder is FolderNode => folder.type === "folder" && folder.path !== node.path && !folder.path.startsWith(`${node.path}/`))
+      .map((folder) => ({ name: folder.name, path: folder.path, place: parentOf(folder.path) })),
+  ];
+
+  return (
+    // Keys pressed here must not reach the drawing.
+    <nav className="sidebar" aria-label="Files" onKeyDown={(event) => event.stopPropagation()}>
+      <div className="rail">
+        <button aria-label={shown ? "Hide files" : "Show files"} title={shown ? "Hide files" : "Show files"} aria-pressed={shown} onClick={() => setShown(!shown)}>
+          <FilesIcon />
+        </button>
+        <button aria-label="Open quickly" title="Open quickly (Ctrl+P)" onClick={() => void quickOpen()}>
+          <SearchIcon />
+        </button>
+      </div>
+      {shown && (
+        <div className="files">
+          <header>
+            <strong title={vaultName}>
+              <bdi>{vaultName}</bdi>
+            </strong>
+            <button aria-label="New whiteboard" title="New whiteboard (Ctrl+N)" onClick={() => startNew("document")}>
+              <NewWhiteboardIcon />
+            </button>
+            <button aria-label="New folder" title="New folder" onClick={() => startNew("folder")}>
+              <NewFolderIcon />
+            </button>
+          </header>
+          {problem && (
+            <p className="files-problem" role="alert">
+              {problem}
+            </p>
+          )}
+          <Tree
+            nodes={nodes}
+            openPath={openPath}
+            expanded={new Set(open)}
+            editing={editing}
+            onToggle={(path, isOpen) => setOpen(isOpen ? [...open, path] : open.filter((other) => other !== path))}
+            onOpen={onOpen}
+            onMenu={(node, at) => setMenu({ node, at })}
+            onRename={(path) => setEditing({ type: "rename", path })}
+            onDelete={setDeleting}
+            onMove={(path, folder) => void move(path, folder)}
+            onName={saveName}
+            onCancelName={() => setEditing(null)}
+          />
+        </div>
+      )}
+      {menu && <Menu at={menu.at} entries={entries(menu.node)} onClose={() => setMenu(null)} />}
+      {picker?.type === "open" && <Picker label="Open a whiteboard" items={openItems(picker.recent)} limit={10} onPick={onOpen} onClose={() => setPicker(null)} />}
+      {picker?.type === "move" && (
+        <Picker label={`Move ${picker.node.name} to`} items={folderItems(picker.node)} limit={Infinity} onPick={(folder) => void move(picker.node.path, folder)} onClose={() => setPicker(null)} />
+      )}
+      {deleting && (
+        <Dialog label="Delete" onClose={() => setDeleting(null)}>
+          <h2>
+            Delete <bdi>{deleting.name}</bdi>?
+          </h2>
+          <p>
+            {deleting.type === "folder" ? "The folder and everything in it move" : "It moves"} to the trash folder inside your vault (.foliodraw/trash).
+          </p>
+          <div className="dialog-actions">
+            <button onClick={() => setDeleting(null)}>Cancel</button>
+            <button
+              className="danger"
+              autoFocus
+              onClick={() => {
+                const { path } = deleting;
+                setDeleting(null);
+                void attempt(async () => {
+                  if (openPath === path || openPath?.startsWith(`${path}/`)) onOpen(null);
+                  await vault.trash(path);
+                });
+              }}
+            >
+              Delete
+            </button>
+          </div>
+        </Dialog>
+      )}
+    </nav>
+  );
+}

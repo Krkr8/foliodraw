@@ -40,6 +40,9 @@ const bridge: FolioBridge = {
     rename: ask("vault:rename"),
     move: ask("vault:move"),
     trash: ask("vault:trash"),
+    recent: ask("vault:recent"),
+    opened: ask("vault:opened"),
+    onChange: listen("vault:changed"),
   },
   update: {
     get: ask("update:get"),

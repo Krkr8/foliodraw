@@ -34,6 +34,12 @@ export interface FolioBridge {
     rename(path: string, name: string): Promise<string>;
     move(path: string, folder: string): Promise<string>;
     trash(path: string): Promise<void>;
+    /** Documents opened on this device, the last one first ("" if none was open). */
+    recent(): Promise<string[]>;
+    /** Remembers which document is open. */
+    opened(path: string | null): Promise<void>;
+    /** Paths that something other than FolioDraw's own saving changed. */
+    onChange(listener: (paths: string[]) => void): Unsubscribe;
   };
   update: {
     get(): Promise<UpdateStatus>;

@@ -1,11 +1,71 @@
+import { useCallback, useEffect, useState } from "react";
+import type { TreeNode } from "../shared/types";
 import { Whiteboard } from "./editor/Whiteboard";
+import { Sidebar } from "./sidebar/Sidebar";
 import { UpdateBanner } from "./update/UpdateBanner";
+import { Welcome } from "./Welcome";
+
+const has = (nodes: TreeNode[], path: string): boolean => nodes.some((node) => node.path === path || (node.type === "folder" && has(node.children, path)));
 
 export function App() {
+  const { vault } = window.folio;
+  const [root, setRoot] = useState<string | null>(); // undefined while loading
+  const [nodes, setNodes] = useState<TreeNode[]>([]);
+  const [openPath, setOpenPath] = useState<string | null>(null);
+  const [newWhiteboard, setNewWhiteboard] = useState(0);
+
+  const load = useCallback(async () => {
+    const folder = await vault.root();
+    if (folder) {
+      const [tree, [last]] = await Promise.all([vault.tree(), vault.recent()]);
+      setNodes(tree);
+      setOpenPath(last && has(tree, last) ? last : null);
+    }
+    setRoot(folder);
+  }, []);
+  const refresh = useCallback(async () => setNodes(await vault.tree()), []);
+
+  useEffect(() => void load(), []);
+  useEffect(() => vault.onChange(() => void refresh()), []);
+
+  const open = (path: string | null) => {
+    setOpenPath(path);
+    void vault.opened(path);
+  };
+
+  if (root === undefined) return null;
+  if (root === null) return <Welcome onReady={() => void load()} />;
   return (
-    <>
-      <Whiteboard />
+    <div className="app">
+      <Sidebar
+        vaultName={root.split(/[\\/]/).filter(Boolean).at(-1) ?? root}
+        nodes={nodes}
+        openPath={openPath}
+        onOpen={open}
+        onChanged={refresh}
+        onRelocate={(from, to) => {
+          if (openPath === from || openPath?.startsWith(`${from}/`)) setOpenPath(to + openPath.slice(from.length));
+        }}
+        newWhiteboard={newWhiteboard}
+      />
+      {openPath ? (
+        <main className="editor">
+          <Whiteboard key={openPath} />
+        </main>
+      ) : (
+        <main className="screen" data-screen="empty">
+          <div>
+            <h1>No whiteboard is open</h1>
+            <p>Pick one from the files on the left, or start a new one.</p>
+            <div className="screen-actions">
+              <button className="primary" onClick={() => setNewWhiteboard(newWhiteboard + 1)}>
+                New whiteboard
+              </button>
+            </div>
+          </div>
+        </main>
+      )}
       <UpdateBanner />
-    </>
+    </div>
   );
 }

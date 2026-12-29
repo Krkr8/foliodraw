@@ -1,4 +1,4 @@
-// Starts a packaged app with temporary data and waits for the whiteboard:
+// Starts a packaged app with temporary data and makes a whiteboard:
 //   node tool/smoke.mjs <executable>
 import { _electron } from "@playwright/test";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -26,6 +26,11 @@ try {
     timeout: 30_000,
   });
   const page = await app.firstWindow();
+  await page.waitForFunction(() => document.querySelector("[data-screen=empty]"), null, { timeout: 30_000 });
+  // Makes a whiteboard and waits until Excalidraw has drawn it.
+  await page.getByRole("button", { name: "New whiteboard" }).first().click();
+  await page.keyboard.type("Smoke");
+  await page.keyboard.press("Enter");
   await page.waitForFunction(() => window.__excalidraw && document.querySelector("canvas.interactive"), null, { timeout: 30_000 });
   console.log(`OK: FolioDraw ${await app.evaluate(({ app }) => app.getVersion())} started`);
 } catch (error) {

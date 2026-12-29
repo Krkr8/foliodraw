@@ -17,7 +17,7 @@ function handle<Args extends unknown[]>(channel: string, action: (...args: Args)
 }
 
 export function registerIpc({ settings, updater, vaults }: { settings: SettingsStore; updater: Updater; vaults: VaultHolder }) {
-  const visible = ({ deviceId: _id, vault: _vault, ...rest }: StoredSettings): Settings => rest;
+  const visible = ({ deviceId: _id, vault: _vault, recent: _recent, ...rest }: StoredSettings): Settings => rest;
 
   handle("version", () => app.getVersion());
 
@@ -32,7 +32,11 @@ export function registerIpc({ settings, updater, vaults }: { settings: SettingsS
     return canceled ? null : filePaths[0]!;
   });
   handle("vault:use", (folder: string) => vaults.use(folder));
-  for (const method of ["tree", "createFolder", "createDocument", "open", "writePage", "addAsset", "readAsset", "rename", "move", "trash"] as const) {
+  handle("vault:recent", () => vaults.recent());
+  handle("vault:opened", (path: string | null) => vaults.opened(path));
+  handle("vault:rename", (path: string, name: string) => vaults.rename(path, name));
+  handle("vault:move", (path: string, folder: string) => vaults.move(path, folder));
+  for (const method of ["tree", "createFolder", "createDocument", "open", "writePage", "addAsset", "readAsset", "trash"] as const) {
     handle(`vault:${method}`, (...args: unknown[]) => {
       const vault = vaults.current;
       return (vault[method] as (...args: unknown[]) => unknown).apply(vault, args);
