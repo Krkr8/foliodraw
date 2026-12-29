@@ -5,6 +5,7 @@ import { basename, dirname, join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { DamagedPage, parsePage } from "../../shared/checkPage";
 import { mergeHeads } from "../../shared/stamped";
+import { A4 } from "../../shared/strip";
 import type {
   Asset,
   DocumentFile,
@@ -61,8 +62,6 @@ const digest = (text: string) => createHash("sha256").update(text).digest("base6
 
 /** `head` is what the file says about the page, if it can be read. */
 type Found = { conflict: PageFile; rev: string } | { replaces: string | null; head?: PageHead };
-
-const A4: PageSize = { width: 794, height: 1123 };
 
 /** Reads without waiting for anything else in between; null if there's no file. */
 function digestNow(file: string): string | null {
