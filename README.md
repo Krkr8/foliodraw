@@ -4,7 +4,20 @@
 
 Whiteboards, notebook pages and PDFs in one app, built on [Excalidraw](https://github.com/excalidraw/excalidraw). For Windows and Linux.
 
-FolioDraw is at an early stage. The [design](docs/superpowers/specs/2026-12-29-foliodraw-design.md) says what it will do.
+![A whiteboard about photosynthesis next to a sidebar with folders](docs/screenshot.png)
+
+**[Download](https://github.com/Krkr8/foliodraw/releases/latest)** and [install it](docs/install.md).
+
+## What works today
+
+- Endless whiteboards with everything Excalidraw can do, in folders on your own computer. No account, no internet needed.
+- Saved as you draw, with a version history for each whiteboard.
+- Made for pens: pressure, an eraser on the pen's side button, an eraser that takes out only what it touches, scrolling with a finger, and no marks from a resting hand.
+- Arabic text in a handwriting font.
+- Export as PNG, SVG or an Excalidraw file.
+- [Updates itself](docs/updates.md) on Windows and Linux, as AppImage and as tar.gz.
+
+Next come notebook pages, then PDFs to write on, then sync through your own Google Drive. The [design](docs/superpowers/specs/2026-12-29-foliodraw-design.md) has the details.
 
 ## Building it
 
@@ -20,4 +33,4 @@ On Linux, the end-to-end tests run on a hidden display if `mutter` is installed.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The app also includes work by others; `THIRD-PARTY-NOTICES.txt` in every package lists it.

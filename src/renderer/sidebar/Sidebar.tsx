@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useState } from "react";
 import type { FolderNode, TreeNode } from "../../shared/types";
 import { Dialog } from "../Dialog";
-import { saveOpenBoard } from "../editor/openBoard";
+import { dropSessions, saveAll } from "../editor/sessions";
 import { FilesIcon, NewFolderIcon, NewWhiteboardIcon, SearchIcon, SettingsIcon } from "../icons";
 import { useStored } from "../stored";
 import { Menu, type MenuEntry } from "./Menu";
@@ -13,6 +13,8 @@ interface Props {
   vaultName: string;
   nodes: TreeNode[];
   openPath: string | null;
+  /** Changes whenever another document opens. */
+  openKey(): number;
   onOpen(path: string | null): void;
   /** The items changed; loads them again. */
   onChanged(): Promise<void>;
@@ -26,7 +28,7 @@ interface Props {
 const parentOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
 const all = (nodes: TreeNode[]): TreeNode[] => nodes.flatMap((node) => [node, ...(node.type === "folder" ? all(node.children) : [])]);
 
-export function Sidebar({ vaultName, nodes, openPath, onOpen, onChanged, onRelocate, newWhiteboard, onSettings }: Props) {
+export function Sidebar({ vaultName, nodes, openPath, openKey, onOpen, onChanged, onRelocate, newWhiteboard, onSettings }: Props) {
   const { vault } = window.folio;
   const [shown, setShown] = useStored("sidebar", true);
   const [open, setOpen] = useStored<string[]>("expanded", []);
@@ -85,7 +87,7 @@ export function Sidebar({ vaultName, nodes, openPath, onOpen, onChanged, onReloc
   const saveName = async (name: string) => {
     if (!editing) return;
     if (editing.type === "rename") {
-      await saveOpenBoard();
+      await saveAll(editing.path);
       const to = await vault.rename(editing.path, name);
       setOpen(open.map((path) => (path === editing.path || path.startsWith(`${editing.path}/`) ? to + path.slice(editing.path.length) : path)));
       onRelocate(editing.path, to);
@@ -94,16 +96,18 @@ export function Sidebar({ vaultName, nodes, openPath, onOpen, onChanged, onReloc
       await vault.createFolder(editing.parent, name);
       await onChanged();
     } else {
+      const before = openKey();
       const path = await vault.createDocument(editing.parent, name);
       await onChanged();
-      onOpen(path);
+      // Leaving the name by picking another document means that one.
+      if (openKey() === before) onOpen(path);
     }
     setEditing(null);
   };
 
   const move = (path: string, folder: string) =>
     attempt(async () => {
-      await saveOpenBoard();
+      await saveAll(path);
       const to = await vault.move(path, folder);
       onRelocate(path, to);
       if (folder) expand(folder);
@@ -207,9 +211,10 @@ export function Sidebar({ vaultName, nodes, openPath, onOpen, onChanged, onReloc
                 const { path } = deleting;
                 setDeleting(null);
                 void attempt(async () => {
-                  await saveOpenBoard();
+                  await saveAll(path).catch(() => {}); // it goes away either way
                   if (openPath === path || openPath?.startsWith(`${path}/`)) onOpen(null);
                   await vault.trash(path);
+                  dropSessions(path);
                 });
               }}
             >

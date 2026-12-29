@@ -3,6 +3,7 @@ import { mkdir, readdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { gunzip, gzip } from "node:zlib";
+import { parsePage } from "../../shared/checkPage";
 import type { PageFile, Version } from "../../shared/types";
 import { writeAtomic } from "./atomicWrite";
 import { checkId } from "./ids";
@@ -55,7 +56,7 @@ export class History {
 
   async read(pageId: string, id: string): Promise<PageFile> {
     const packed = await readFile(join(this.dir, checkId(pageId), `${checkId(id)}${ENDING}`));
-    return JSON.parse((await promisify(gunzip)(packed)).toString("utf8"));
+    return parsePage((await promisify(gunzip)(packed)).toString("utf8"));
   }
 
   /** Keeps every version of the last day, then the last one of each day for 90 days. */

@@ -21,10 +21,10 @@ export const tempDir = () => mkdtemp(join(process.env.FOLIODRAW_TEST_TMP!, "data
 
 /**
  * Starts the built app with its own data folder and waits until it can be used.
- * Without `userData`, it opens a new vault with one whiteboard, "Test".
+ * `screen` waits for that screen instead of a whiteboard. Without `userData`, it opens a new vault with one whiteboard, "Test".
  */
 export async function launchApp(
-  opts: { userData?: string; vault?: string; document?: string | null; env?: Record<string, string> } = {},
+  opts: { userData?: string; vault?: string; document?: string | null; env?: Record<string, string>; screen?: "broken" } = {},
 ): Promise<LaunchedApp> {
   const userData = opts.userData ?? (await tempDir());
   if (!opts.userData) {
@@ -39,6 +39,10 @@ export async function launchApp(
   });
   const page = await app.firstWindow();
   page.setDefaultTimeout(8_000); // fail soon, not after the whole test time
+  if (opts.screen) {
+    await page.waitForSelector(`[data-screen=${opts.screen}]`);
+    return { app, page, close: () => app.close() };
+  }
   // Either a whiteboard is open and drawn, or there is something to choose.
   await page.waitForFunction(
     () => document.querySelector("[data-screen=welcome], [data-screen=empty]") || (window.__excalidraw && document.querySelector("canvas.interactive")),

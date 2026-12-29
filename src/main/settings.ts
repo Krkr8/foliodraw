@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { copyFileSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, fsyncSync, openSync, readFileSync, renameSync, writeSync } from "node:fs";
 import { DEFAULT_SETTINGS, type Settings } from "../shared/settings";
 
 export type StoredSettings = Settings & {
@@ -33,7 +33,13 @@ export class SettingsStore {
 
   set(changes: Partial<StoredSettings>): StoredSettings {
     this.settings = { ...this.settings, ...changes };
-    writeFileSync(`${this.file}.new`, JSON.stringify(this.settings, null, 2));
+    const file = openSync(`${this.file}.new`, "w");
+    try {
+      writeSync(file, JSON.stringify(this.settings, null, 2));
+      fsyncSync(file); // or a power cut could leave an empty file, and the vault would seem gone
+    } finally {
+      closeSync(file);
+    }
     renameSync(`${this.file}.new`, this.file);
     return this.settings;
   }

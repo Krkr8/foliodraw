@@ -67,9 +67,17 @@ const alive = (pid) => {
 
 /** The version and process id of a FolioDraw running from this file (Windows). */
 function runningFrom(executable) {
-  const script = `Get-Process FolioDraw -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq '${executable}' } | Sort-Object StartTime | Select-Object -First 1 | ForEach-Object { "$($_.MainModule.FileVersionInfo.ProductVersion) $($_.Id)" }`;
+  const script = `Get-Process FolioDraw -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq '${executable}' } | Sort-Object StartTime | Select-Object -First 1 | ForEach-Object { "$($_.MainModule.FileVersionInfo.FileVersion) $($_.Id)" }`;
   const { stdout } = spawnSync("powershell", ["-NoProfile", "-Command", script], { encoding: "utf8" });
   return stdout.trim() ? stdout.trim().split(" ") : [];
+}
+
+/** The download and electron-builder's copy of the installer are over 100 MB each. */
+async function noLeftovers() {
+  const left = () => [join(tmpdir(), "foliodraw-update"), join(process.env.LOCALAPPDATA, "foliodraw-updater")].filter((path) => existsSync(path));
+  const deadline = Date.now() + 45_000; // the app cleans up 15 seconds after its start
+  while (left().length && Date.now() < deadline) await new Promise((done) => setTimeout(done, 500));
+  if (left().length) throw new Error(`left behind: ${left().join(", ")}`);
 }
 
 async function update(label, executable, env = {}) {
@@ -96,6 +104,7 @@ async function update(label, executable, env = {}) {
       if (version === NEW && alive(Number(pid))) {
         await new Promise((done) => setTimeout(done, 1500)); // still up a moment later?
         if (!alive(Number(pid))) throw new Error(`${NEW} started and stopped again`);
+        if (windows) await noLeftovers();
         console.log(`OK: ${label} updated ${OLD} to ${NEW}`);
         return;
       }

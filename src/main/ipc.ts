@@ -1,6 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain } from "electron";
 import { basename, dirname, extname, join } from "node:path";
-import type { Settings } from "../shared/settings";
+import { DEFAULT_SETTINGS, type Settings } from "../shared/settings";
 import type { LibraryStore } from "./library";
 import type { SettingsStore, StoredSettings } from "./settings";
 import type { Updater } from "./update/updater";
@@ -41,7 +41,10 @@ export function registerIpc({ settings, library, updater, vaults }: { settings: 
   handle("library:set", (items: unknown[]) => library.set(items));
 
   handle("settings:get", () => visible(settings.get()));
-  handle("settings:set", (changes: Partial<Settings>) => visible(settings.set(changes)));
+  handle("settings:set", (changes: Partial<Settings>) => {
+    const known = Object.entries(changes).filter(([name]) => Object.hasOwn(DEFAULT_SETTINGS, name));
+    return visible(settings.set(Object.fromEntries(known)));
+  });
 
   handle("vault:root", () => vaults.root);
   handle("vault:missing", () => vaults.missing);
@@ -57,7 +60,7 @@ export function registerIpc({ settings, library, updater, vaults }: { settings: 
   handle("vault:opened", (path: string | null) => vaults.opened(path));
   handle("vault:rename", (path: string, name: string) => vaults.rename(path, name));
   handle("vault:move", (path: string, folder: string) => vaults.move(path, folder));
-  for (const method of ["tree", "createFolder", "createDocument", "open", "readPage", "writePage", "versions", "readVersion", "recordVersion", "addAsset", "readAsset", "trash"] as const) {
+  for (const method of ["tree", "createFolder", "createDocument", "open", "pathOf", "readPage", "writePage", "versions", "readVersion", "keepVersion", "addAsset", "readAsset", "trash"] as const) {
     handle(`vault:${method}`, (...args: unknown[]) => {
       const vault = vaults.current;
       return (vault[method] as (...args: unknown[]) => unknown).apply(vault, args);

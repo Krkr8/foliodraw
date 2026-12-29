@@ -30,8 +30,14 @@ test("the page can't reach Node", async () => {
 test("remembers the window size", async () => {
   const userData = await tempDir();
   const first = await launchApp({ userData });
-  await first.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setSize(1000, 700));
-  await first.page.waitForFunction(() => innerWidth === 1000); // the desktop applies it a little later
+  // Just after a window appears, the desktop may still put its first size back.
+  const resize = async () => {
+    const size = () => first.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.getSize());
+    await first.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setSize(1000, 700));
+    await first.page.waitForTimeout(300);
+    return size();
+  };
+  await expect.poll(resize).toEqual([1000, 700]);
   await first.close();
   const second = await launchApp({ userData });
   expect(await second.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.getSize())).toEqual([1000, 700]);

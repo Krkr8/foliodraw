@@ -1,14 +1,18 @@
 import { app, net, shell } from "electron";
 import { spawn } from "node:child_process";
 import { accessSync, constants, existsSync, readFileSync } from "node:fs";
-import { rm } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { InstallKind, UpdateStatus } from "../../shared/update";
 import { downloadTo, installAppImage, installTar } from "./installers";
+import { linuxKind } from "./kind";
 import { UPDATE_KEY } from "./key";
 import { findUpdate, type Fetch, type Update } from "./release";
 import { UpdateRejected, verifyFile, verifySums } from "./verify";
+
+/** Where the Windows installer is downloaded to. It's still running when the new version starts, so that deletes it later. */
+const downloadFolder = () => join(app.getPath("temp"), "foliodraw-update");
 
 const FIRST_CHECK_MS = 15_000;
 const CHECK_EVERY_MS = 24 * 60 * 60 * 1000;
@@ -27,16 +31,14 @@ const writable = (path: string) => {
 
 export function installKind(): InstallKind {
   if (!app.isPackaged) return "manual";
-  const folder = dirname(process.execPath);
-  if (process.platform === "win32") return existsSync(join(folder, "Uninstall FolioDraw.exe")) ? "windows" : "manual";
-  const appImage = process.env.APPIMAGE;
-  if (appImage) return writable(dirname(appImage)) && writable(appImage) ? "appimage" : "manual";
+  if (process.platform === "win32") return existsSync(join(dirname(process.execPath), "Uninstall FolioDraw.exe")) ? "windows" : "manual";
+  let installKind: string | null = null;
   try {
-    if (readFileSync(join(process.resourcesPath, "install-kind"), "utf8").trim() === "tar" && writable(dirname(folder))) return "tar";
+    installKind = readFileSync(join(process.resourcesPath, "install-kind"), "utf8").trim();
   } catch {
     // Not from the tar.gz.
   }
-  return "manual";
+  return linuxKind({ execPath: process.execPath, env: process.env, installKind, writable });
 }
 
 /** Starts `executable` once this process has ended. */
@@ -61,10 +63,11 @@ export class Updater {
   start() {
     const testing = process.env.FOLIODRAW_UPDATE_URL;
     if (!app.isPackaged && !testing) return;
+    const clean = () => rm(downloadFolder(), { recursive: true, force: true }).catch(() => {});
     const check = () => {
       if (this.enabled()) this.check().catch((error) => console.warn("Update check failed:", error.message));
     };
-    setTimeout(check, testing ? 0 : FIRST_CHECK_MS);
+    setTimeout(() => void clean().then(check), testing ? 0 : FIRST_CHECK_MS);
     setInterval(check, CHECK_EVERY_MS);
   }
 
@@ -94,7 +97,7 @@ export class Updater {
     const installDir = dirname(process.execPath);
     // Next to what it replaces, so the final swap stays on one disk.
     const file = {
-      windows: join(app.getPath("temp"), update.fileName),
+      windows: join(downloadFolder(), update.fileName),
       appimage: join(dirname(appImage), ".foliodraw-update.AppImage"),
       tar: `${installDir}.update.tar.gz`,
     }[kind];
@@ -107,6 +110,7 @@ export class Updater {
       }));
       const sum = verifySums(sums!, sig!, UPDATE_KEY).get(update.fileName);
       if (!sum) throw new UpdateRejected("The release's list doesn't have this file");
+      if (kind === "windows") await mkdir(downloadFolder(), { recursive: true });
       let shown = 0;
       await downloadTo(update.fileUrl, file, (progress) => {
         if (progress - shown < 0.01 && progress < 1) return;

@@ -1,3 +1,6 @@
+.save-problem p {
+  margin: 0;
+}
 .save-problem {
   position: absolute;
   z-index: 10;
