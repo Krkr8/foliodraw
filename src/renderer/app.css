@@ -56,7 +56,7 @@ button.primary:not(.excalidraw *) {
 button.primary:not(.excalidraw *):hover {
   filter: brightness(1.08);
 }
-:focus-visible:not(.excalidraw *) {
+:focus-visible:not(.excalidraw, .excalidraw *) {
   outline: 2px solid var(--ui-accent);
   outline-offset: 2px;
 }

@@ -1,7 +1,8 @@
 appId: io.github.krkr8.foliodraw
 productName: FolioDraw
 directories: { output: dist, buildResources: build }
-files: ["out/**/*", "package.json", "LICENSE"]
+files: ["out/**/*", "!out/THIRD-PARTY-NOTICES.txt", "package.json", "LICENSE"]
+extraFiles: [{ from: out/THIRD-PARTY-NOTICES.txt, to: THIRD-PARTY-NOTICES.txt }]
 npmRebuild: false
 electronLanguages: [en-US, ar]
 extraMetadata: { name: foliodraw }
