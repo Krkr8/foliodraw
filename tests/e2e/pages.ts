@@ -36,7 +36,13 @@ export async function stroke(page: Page, number: number, from: [number, number],
 /** What each page's file holds, in order. */
 export async function pagesOnDisk(vault: string, name = "Test"): Promise<PageFile[]> {
   const path = `${name}.folio`;
-  const { pages } = await new Vault(vault, "reader").open(path);
-  return Promise.all(pages.map(async ({ id }) => JSON.parse(await readFile(join(vault, path, "pages", `${id}.json`), "utf8"))));
+  const reader = new Vault(vault, "reader");
+  const { pages } = await reader.open(path);
+  return Promise.all(
+    pages.map(async ({ id }) => {
+      const text = await readFile(join(vault, path, "pages", `${id}.json`), "utf8").catch(() => null);
+      return text ? JSON.parse(text) : (await reader.readPage(path, id)).page; // a PDF's page that nobody changed
+    }),
+  );
 }
 export const live = (page: PageFile) => page.elements.filter((element) => !element.isDeleted);

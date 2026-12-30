@@ -1,8 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { makePdf } from "../pdfs";
 import { launchApp, tempDir } from "./app";
+import { pagesOnDisk } from "./pages";
 
 const item = (page: Page, name: string) => page.getByRole("treeitem", { name, exact: true });
 
@@ -118,22 +119,23 @@ test("a file of 1,000 pages is there quickly", async () => {
   await choose(page, () => page.getByRole("button", { name: "Import PDF" }).first().click(), [join(folder, "Book.pdf")]);
   await expect(page.locator("[data-page='1 / 1000']")).toBeVisible({ timeout: 15_000 });
   console.log(`importing 1,000 pages: ${Date.now() - start} ms`);
-  expect(Date.now() - start).toBeLessThan(process.env.CI ? 10_000 : process.platform === "win32" ? 6_000 : 4_000);
+  expect(Date.now() - start).toBeLessThan(process.env.CI ? 10_000 : 3_000);
   await close();
 });
 
 test("closing the app waits for an import", async () => {
   const vault = await tempDir();
   const { app, page } = await launchApp({ vault });
-  const bytes = [...(await makePdf([{}]))];
-  await page.evaluate((bytes) => {
-    const file = new File([new Uint8Array(bytes)], "Long.pdf");
-    void window.folio.vault.importPdf("", "Long", file, Array.from({ length: 2000 }, () => ({ width: 794, height: 1123 })));
-  }, bytes);
+  const size = 200_000_000;
+  await page.evaluate((size) => {
+    const file = new File([new Uint8Array(size)], "Large.pdf");
+    void window.folio.vault.importPdf("", "Large", file, [{ width: 794, height: 1123 }]);
+  }, size);
   await expect.poll(async () => (await readdir(vault)).some((name) => name.startsWith(".new-")), { intervals: [5] }).toBe(true);
   await app.close();
   expect((await readdir(vault)).filter((name) => name.startsWith(".new-"))).toEqual([]);
-  expect(await readdir(join(vault, "Long.folio", "pages"))).toHaveLength(2000);
+  const [stored] = await readdir(join(vault, "Large.folio", "assets"));
+  expect((await stat(join(vault, "Large.folio", "assets", stored!))).size).toBe(size);
 });
 
 test("closing the app right after choosing PDFs still imports them", async () => {
@@ -145,6 +147,6 @@ test("closing the app right after choosing PDFs still imports them", async () =>
   const { app, page } = await launchApp({ vault, document: null });
   await choose(page, () => page.getByRole("button", { name: "Import PDF" }).first().click(), files);
   await app.close();
-  expect(await readdir(join(vault, "Book.folio", "pages"))).toHaveLength(300);
-  expect(await readdir(join(vault, "Slides.folio", "pages"))).toHaveLength(2);
+  expect(await pagesOnDisk(vault, "Book")).toHaveLength(300);
+  expect(await pagesOnDisk(vault, "Slides")).toHaveLength(2);
 });
