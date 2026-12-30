@@ -70,6 +70,7 @@ My vault/
     Lecture 1.folio/
       document.json          what it is: whiteboard, notebook or pdf
       pages/<pageId>.json    one file per page
+      lists/<id>.json        pages of an imported PDF that nobody has changed yet
       assets/<fileId>.<ext>  images and PDFs, never changed once written
   .foliodraw/
     history/<pageId>/        older versions
@@ -78,6 +79,7 @@ My vault/
 ```
 
 - A page file is a valid Excalidraw file with an extra `folio` block (id, document id, position, deleted, size, background).
+- Importing a PDF writes one list with the details of all its pages, which never changes. A page gets its own file when it first changes, and that file counts from then on. A thousand small files took 3 s to write on Windows, and would take minutes to upload.
 - Position is inside the page file. Two pages with the same position are ordered by id.
 - Deleted shapes stay in the file, marked as deleted. `serializeAsJSON` is used only for export, because it drops them.
 - Each detail in a `folio` block or `document.json` that can change is stored with a counter and the device id, so it can be merged by itself: the higher counter wins, then the higher device id. Clocks are not used.

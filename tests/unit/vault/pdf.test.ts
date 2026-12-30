@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { chmod, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -67,10 +67,11 @@ describe("importing a PDF", () => {
     expect(await readdir(root)).toEqual([]);
   });
 
-  it("imports 1,000 pages in under 2 seconds", async () => {
+  // One file for all of them: on Windows, Defender looks at every new file, and 1,000 took 3 s.
+  it("imports 1,000 pages quickly", async () => {
     const start = performance.now();
     const path = await vault.importPdf("", "Long", bytes, Array.from({ length: 1000 }, () => sizes[0]!));
-    expect(performance.now() - start).toBeLessThan(2000);
+    expect(performance.now() - start).toBeLessThan(500);
     const { pages } = await vault.open(path);
     expect(pages.map(({ pdf }) => pdf!.page)).toEqual(Array.from({ length: 1000 }, (_, i) => i + 1));
   });
@@ -108,12 +109,89 @@ it("keeps a page's place in the PDF when its details change, and when its docume
 it("doesn't use a page that points nowhere", async () => {
   const path = await vault.importPdf("", "Slides", bytes, sizes);
   const [first] = (await vault.open(path)).pages;
+  const { page } = await vault.readPage(path, first!.id);
   const file = join(root, path, "pages", `${first!.id}.json`);
+  await writeFile(file, JSON.stringify(page));
   for (const pdf of [{ file: "../../x", page: 1 }, { file: id, page: 0 }, { file: id, page: 1.5 }, "x"]) {
     const page = JSON.parse(await readFile(file, "utf8"));
     await writeFile(file, JSON.stringify({ ...page, folio: { ...page.folio, pdf } }));
     expect((await vault.open(path)).pages, JSON.stringify(pdf)).toHaveLength(2);
   }
+});
+
+describe("pages nobody has changed", () => {
+  const filesIn = async (path: string, folder: string) => (await readdir(join(root, path, folder)).catch(() => [])).sort();
+  const shape = { id: "s", type: "rectangle", isDeleted: false, version: 1 } as never;
+  const places = async (path: string) => (await vault.open(path)).pages.map(({ pdf }) => pdf!.page);
+
+  it("share one file, and get their own when they change", async () => {
+    const path = await vault.importPdf("", "Slides", bytes, sizes);
+    expect(await filesIn(path, "pages")).toEqual([]);
+    expect(await filesIn(path, "lists")).toHaveLength(1);
+    expect(await vault.tree()).toMatchObject([{ modified: expect.closeTo(Date.now(), -5) }]);
+
+    const [first, second] = (await vault.open(path)).pages;
+    const { page, rev, recovered } = await vault.readPage(path, second!.id);
+    expect(page).toMatchObject({ type: "excalidraw", version: 2, elements: [], folio: second });
+    expect(recovered).toBe(false);
+    expect(await vault.readPageIfChanged(path, second!.id, rev)).toBeNull();
+    expect(await vault.versions(second!.id)).toEqual([]); // nothing to go back to yet
+
+    expect(await vault.writePage(path, { ...page, elements: [shape] }, rev)).toHaveProperty("rev");
+    expect(await filesIn(path, "pages")).toEqual([`${second!.id}.json`]);
+    expect((await vault.readPage(path, second!.id)).page.elements).toHaveLength(1);
+    await vault.changePage(path, first!.id, { deleted: true });
+    expect(await places(path)).toEqual([2, 3]);
+    expect((await vault.deletedPages(path)).map(({ head }) => head.id)).toEqual([first!.id]);
+  });
+
+  it("don't take the place of a page whose own file went away while it's open", async () => {
+    const path = await vault.importPdf("", "Slides", bytes, sizes);
+    const [first] = (await vault.open(path)).pages;
+    const { page } = await vault.readPage(path, first!.id);
+    const saved = await vault.writePage(path, { ...page, elements: [shape] });
+    await rm(join(root, path, "pages", `${first!.id}.json`));
+    await expect(vault.readPageIfChanged(path, first!.id, "rev" in saved ? saved.rev : "")).rejects.toThrow("ENOENT");
+  });
+
+  it("get their own ids in a copied document, each of them once", async () => {
+    const path = await vault.importPdf("", "Slides", bytes, sizes);
+    const original = (await vault.open(path)).pages;
+    const { page } = await vault.readPage(path, original[1]!.id);
+    await vault.writePage(path, { ...page, elements: [shape] });
+    await vault.idle();
+    await cp(join(root, path), join(root, "Copy.folio"), { recursive: true });
+    vault = new Vault(root, "device-1");
+    const copy = await vault.open("Copy.folio");
+    expect(copy.pages.map(({ pdf }) => pdf!.page)).toEqual([1, 2, 3]);
+    expect(copy.skipped).toEqual([]);
+    const ids = new Set([...original, ...copy.pages].map(({ id }) => id));
+    expect(ids.size).toBe(6);
+    expect(copy.pages.every(({ docId }) => docId === copy.document.id)).toBe(true);
+    expect(await filesIn("Copy.folio", "lists")).toHaveLength(1);
+    expect((await vault.readPage("Copy.folio", copy.pages[1]!.id)).page.elements).toHaveLength(1);
+    expect((await vault.open("Copy.folio")).pages).toEqual(copy.pages);
+    expect((await vault.open(path)).pages).toEqual(original);
+  });
+
+  it("are missed when their file is damaged, and second copies of it don't count", async () => {
+    const path = await vault.createDocument("", "Notes", "notebook");
+    const [first] = (await vault.open(path)).pages;
+    await vault.insertPdf(path, first!.id, bytes, sizes);
+    const [name] = await filesIn(path, "lists");
+    const file = join(root, path, "lists", name!);
+    const text = await readFile(file, "utf8");
+    await writeFile(file.replace(".json", "-LAPTOP.json"), text);
+    expect((await vault.open(path)).pages).toHaveLength(4);
+    vault = new Vault(root, "device-1");
+    await writeFile(file, text.slice(0, 300));
+    const { pages, unreadable } = await vault.open(path);
+    expect(pages.map(({ id }) => id)).toEqual([first!.id]);
+    expect(unreadable).toHaveLength(1);
+    // It was only half there so far.
+    await writeFile(file, text);
+    expect((await vault.open(path)).pages).toHaveLength(4);
+  });
 });
 
 describe("inserting a PDF's pages", () => {
@@ -143,4 +221,35 @@ describe("inserting a PDF's pages", () => {
     const [first] = (await vault.open(path)).pages;
     await expect(vault.insertPdf(path, first!.id, bytes, sizes)).rejects.toThrow("notebook");
   });
+});
+
+it("clears out what an interrupted import left behind, unless it may still be going on elsewhere", async () => {
+  const path = await vault.importPdf("", "Slides", bytes, sizes);
+  await vault.createFolder("", "Physics");
+  const old = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+  const leave = async (place: string, isFolder: boolean, time?: Date) => {
+    const at = join(root, place);
+    if (isFolder) await mkdir(join(at, "assets"), { recursive: true });
+    else await writeFile(at, "half");
+    if (time) await utimes(at, time, time);
+  };
+  await leave(".new-old", true, old);
+  await leave("Physics/.new-old", true, old);
+  await leave("Physics/.new-now", true);
+  await leave(`${path}/assets/.old.tmp`, false, old);
+  await leave(`${path}/assets/.now.tmp`, false);
+  await vault.tidy();
+  expect((await readdir(root)).filter((name) => name.startsWith(".new"))).toEqual([]);
+  expect(await readdir(join(root, "Physics"))).toEqual([".new-now"]);
+  expect((await readdir(join(root, path, "assets"))).sort()).toEqual([".now.tmp", `${id}.pdf`].sort());
+});
+
+it("counts an import as something that's going on", async () => {
+  const importing = vault.importPdf("", "Slides", new Uint8Array(50_000_000), sizes);
+  let isDone = false;
+  void importing.then(() => (isDone = true));
+  await new Promise((done) => setTimeout(done, 5));
+  await vault.idle();
+  await Promise.resolve();
+  expect(isDone).toBe(true);
 });

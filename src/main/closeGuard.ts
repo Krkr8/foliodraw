@@ -1,9 +1,16 @@
 import { app, dialog, ipcMain, type BrowserWindow } from "electron";
+import { setTimeout as wait } from "node:timers/promises";
 
 const WAIT_MS = 5000;
+/** An import of a very large file onto a slow drive takes a while. */
+const FINISH_MS = 60_000;
 
-/** Lets the interface save before its window closes, and asks if that doesn't work. `onKeptOpen` runs if the user stays. */
-export function guardClose(window: BrowserWindow, onKeptOpen: () => void) {
+/**
+ * Lets the interface save before its window closes, and asks if that doesn't
+ * work. Then waits, without the window, for what the interface still has to
+ * finish and for `finish`. `onKeptOpen` runs if the user stays.
+ */
+export function guardClose(window: BrowserWindow, finish: () => Promise<void>, onKeptOpen: () => void) {
   let mayClose = false;
   let asking = false;
   let quitting = false;
@@ -28,7 +35,11 @@ export function guardClose(window: BrowserWindow, onKeptOpen: () => void) {
     event.preventDefault();
     if (asking) return;
     asking = true;
+    let interfaceDone = () => {};
+    const interfaceFinished = new Promise<void>((done) => (interfaceDone = done));
+    ipcMain.once("window:finished", interfaceDone);
     if (!(await saved())) {
+      ipcMain.off("window:finished", interfaceDone);
       const { response } = await dialog.showMessageBox(window, {
         type: "warning",
         message: "FolioDraw couldn't save your last changes.",
@@ -43,7 +54,11 @@ export function guardClose(window: BrowserWindow, onKeptOpen: () => void) {
         onKeptOpen();
         return;
       }
+      interfaceDone(); // it may not answer at all
     }
+    const hiding = setTimeout(() => window.hide(), 300);
+    await Promise.race([interfaceFinished.then(finish).catch(() => {}), wait(FINISH_MS)]);
+    clearTimeout(hiding);
     mayClose = true;
     window.close();
     if (quitting) app.quit();

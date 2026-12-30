@@ -116,3 +116,14 @@ test("a PDF's pages can be inserted into a notebook, and taken out again in one 
   await expect(page.getByRole("status", { name: "Recovered" })).toContainText("Slides.pdf: It's damaged, or it isn't a PDF.");
   await close();
 });
+
+test("closing the app right after choosing a PDF still inserts it", async () => {
+  const vault = await tempDir();
+  const file = join(await tempDir(), "Slides.pdf");
+  await writeFile(file, (await slides(200)).bytes);
+  const { app, page } = await launchApp({ vault, notebook: 2 });
+  const [chooser] = await Promise.all([page.waitForEvent("filechooser"), choose(page, "Insert PDF…")]);
+  await chooser.setFiles(file);
+  await app.close();
+  expect(await pagesOnDisk(vault)).toHaveLength(202);
+});

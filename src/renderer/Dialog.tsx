@@ -6,6 +6,10 @@ export function Dialog({ label, onClose, children, className = "" }: { label: st
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     ref.current?.showModal();
+    // A button that gets disabled loses the focus, and keys would go to the drawing behind.
+    const keep = (event: KeyboardEvent) => ref.current && !ref.current.contains(document.activeElement) && event.stopImmediatePropagation();
+    addEventListener("keydown", keep, true);
+    return () => removeEventListener("keydown", keep, true);
   }, []);
   return (
     <dialog

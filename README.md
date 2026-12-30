@@ -8,19 +8,22 @@ Whiteboards, notebook pages and PDFs in one app, built on [Excalidraw](https://g
 
 ![A notebook page about waves on grid paper, with the margin on the left](docs/notebook.png)
 
+![A lecture as a PDF, with a marked sentence, a circled part of a figure and a sticky note](docs/pdf.png)
+
 **[Download](https://github.com/Krkr8/foliodraw/releases/latest)** and [install it](docs/install.md).
 
 ## What works today
 
 - Endless whiteboards with everything Excalidraw can do, in folders on your own computer. No account, no internet needed.
 - Notebooks with grid, lined, dotted or blank pages. The margin is on the left or, for Arabic and other languages written from right to left, on the right. You can change both at any time without moving what you wrote.
+- PDFs to write on, with sticky notes, and with your own pages or other PDFs between their pages. Export them as a PDF again: its text, links and chapters stay.
 - Saved as you draw, with a version history for each whiteboard and each page.
 - Made for pens: pressure, an eraser on the pen's side button, an eraser that takes out only what it touches, scrolling with a finger, and no marks from a resting hand.
 - Arabic text in a handwriting font.
 - Export as PDF, PNG, SVG or an Excalidraw file.
 - [Updates itself](docs/updates.md) on Windows and Linux, as AppImage and as tar.gz.
 
-Next come PDFs to write on, then sync through your own Google Drive. The [design](docs/superpowers/specs/2026-12-29-foliodraw-design.md) has the details.
+Next comes sync through your own Google Drive. The [design](docs/superpowers/specs/2026-12-29-foliodraw-design.md) has the details.
 
 ## Building it
 

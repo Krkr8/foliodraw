@@ -88,7 +88,11 @@ export function createPageImages({ draw, onReady, onFailed, mayDraw = () => true
     region.x + region.width >= Math.min(width, part.x + part.width) * unit - 1 &&
     region.y + region.height >= Math.min(height, part.y + part.height) * unit - 1;
 
-  const total = () => [...kept.values()].reduce((sum, { whole, part }) => sum + (whole ? bytes(whole) : 0) + (part ? bytes(part) : 0), 0);
+  const total = (of: Iterable<string> = kept.keys()) => {
+    let sum = 0;
+    for (const id of of) for (const picture of Object.values(kept.get(id) ?? {})) sum += bytes(picture);
+    return sum;
+  };
   const drop = (id: string, kind: "whole" | "part") => {
     const pictures = kept.get(id);
     pictures?.[kind]?.image.close();
@@ -122,7 +126,8 @@ export function createPageImages({ draw, onReady, onFailed, mayDraw = () => true
       const { whole } = kept.get(page.id) ?? {};
       const region = wholeOf(page);
       if (whole && same(whole.scale, region.scale)) continue;
-      if (!page.part && total() - (whole ? bytes(whole) : 0) + bytes(region) > budget) continue;
+      // Pictures of other pages don't count: they make room for this one.
+      if (!page.part && total(wanted.map(({ id }) => id)) - (whole ? bytes(whole) : 0) + bytes(region) > budget) continue;
       return { page, region, kind: "whole" };
     }
     return null;

@@ -17,6 +17,7 @@ import { DeletedPages } from "./DeletedPages";
 import { attachDrop } from "./dropDrawing";
 import { notebookSource } from "./exportNotebook";
 import { NotebookDialog } from "./NotebookDialog";
+import { finishFirst } from "../running";
 import { PageBar } from "./PageBar";
 import { createPageStore, isBusy, type PageStore } from "./pageStore";
 import { Paper, type PaperHandle } from "./Paper";
@@ -325,13 +326,21 @@ export function Notebook({ path, opened, onNotice }: Props) {
       },
     });
     const images = createPageImages({
-      draw(id, region, signal) {
+      async draw(id, region, signal) {
         const place = now.current.pages.find((page) => page.id === id)?.pdf;
-        return place ? pdfs.draw(place, region, signal) : Promise.reject(new Error("Not a PDF page"));
+        if (!place) throw new Error("Not a PDF page");
+        const drawn = await pdfs.draw(place, region, signal);
+        told.current.delete("pdf");
+        told.current.delete(`pdf ${id}`);
+        return drawn;
       },
       onReady: drawPaper,
       onFailed(id, error) {
-        if (error instanceof UnusablePdf) onNotice("The PDF can't be read, so its pages are empty here. Is it still in the document's assets folder? What you write is saved.");
+        // It's tried again whenever the window comes back.
+        const what = error instanceof UnusablePdf ? "pdf" : `pdf ${id}`;
+        if (told.current.has(what)) return;
+        told.current.add(what);
+        if (what === "pdf") onNotice("The PDF can't be read, so its pages are empty here. Is it still in the document's assets folder? What you write is saved.");
         else onNotice(`Page ${numberOf(id)} can't be shown as it is in the PDF. You can still write on it.`);
       },
       mayDraw: () => !isBusy(api),
@@ -438,7 +447,7 @@ export function Notebook({ path, opened, onNotice }: Props) {
         onChange={(event) => {
           const file = event.target.files![0];
           event.target.value = "";
-          if (file) void insert(file);
+          if (file) void finishFirst(insert(file));
         }}
       />
       {done && (

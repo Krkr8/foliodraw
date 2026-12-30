@@ -4,6 +4,7 @@ import { Dialog } from "../Dialog";
 import { dropSessions, saveAll } from "../editor/sessions";
 import { FilesIcon, ImportPdfIcon, NewFolderIcon, NewNotebookIcon, NewWhiteboardIcon, SearchIcon, SettingsIcon } from "../icons";
 import { importPdf, isPdf } from "../pdf/importPdf";
+import { finishFirst } from "../running";
 import { useStored } from "../stored";
 import { Menu, type MenuEntry } from "./Menu";
 import { Picker } from "./Picker";
@@ -102,7 +103,7 @@ export function Sidebar({ vaultName, nodes, openPath, openKey, onOpen, onChanged
       if (!isOurs(event) || !files.some(isPdf)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      void importFiles(files, parentOf(openPath ?? ""));
+      void finishFirst(importFiles(files, parentOf(openPath ?? "")));
     };
     addEventListener("dragover", over);
     addEventListener("drop", dropped, true);
@@ -256,7 +257,7 @@ export function Sidebar({ vaultName, nodes, openPath, openKey, onOpen, onChanged
             onRename={(path) => setEditing({ type: "rename", path })}
             onDelete={setDeleting}
             onMove={(path, folder) => void move(path, folder)}
-            onFiles={(files, folder) => void importFiles(files, folder)}
+            onFiles={(files, folder) => void finishFirst(importFiles(files, folder))}
             onName={saveName}
             onCancelName={() => setEditing(null)}
           />
@@ -271,7 +272,7 @@ export function Sidebar({ vaultName, nodes, openPath, openKey, onOpen, onChanged
         onChange={(event) => {
           const files = [...event.target.files!];
           event.target.value = ""; // choosing the same file again is a change, too
-          void importFiles(files, importInto.current);
+          void finishFirst(importFiles(files, importInto.current));
         }}
       />
       {menu && <Menu at={menu.at} entries={entries(menu.node)} onClose={() => setMenu(null)} />}

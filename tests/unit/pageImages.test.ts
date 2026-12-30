@@ -128,6 +128,26 @@ it("never keeps more than the budget, and drops what was wanted longest ago", as
   expect(jobs).toHaveLength(5);
 });
 
+it("goes on drawing ahead after more pages than fit in the budget", async () => {
+  const page = width * height * 4;
+  images.close();
+  images = make({ budget: 4 * page });
+  const id = (number: number) => `p${number}`;
+  for (let number = 1; number <= 12; number++) {
+    images.want([shown(id(number)), near(id(number + 1)), near(id(number - 1))], 1);
+    // The page that comes into view is always there already, except for the first.
+    if (number > 1) expect(images.picturesOf(id(number)), id(number)).toHaveLength(1);
+    for (;;) {
+      const before = jobs.length;
+      await vi.advanceTimersByTimeAsync(200);
+      if (jobs.at(-1)) await jobs.at(-1)!.done();
+      if (jobs.length === before) break;
+    }
+    const inMemory = [...new Set(started())].filter((id) => images.picturesOf(id).length);
+    expect(inMemory.length).toBeLessThanOrEqual(4);
+  }
+});
+
 it("draws only the part in view when the whole page would be too large", async () => {
   images.close();
   images = make({ mostPixels: 800 * 1000 });

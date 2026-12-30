@@ -110,6 +110,20 @@ test("a page that can't be shown says so, can be written on, and comes back", as
   await expect(page.getByRole("status", { name: "Recovered" })).toContainText("The PDF can't be read");
   await stroke(page, 1, [200, 300], [500, 400]);
   await expect.poll(async () => live((await pagesOnDisk(vault))[0]!).length).toBe(1);
+
+  // An export says what's wrong, too.
+  await page.getByTestId("main-menu-trigger").click();
+  await page.getByText("Export…").click();
+  const dialog = page.getByRole("dialog", { name: "Export" });
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog).toContainText("The PDF behind these pages can't be read.");
+  await page.keyboard.press("Escape");
+
+  // Said once is enough, as long as nothing changed.
+  await page.getByRole("status", { name: "Recovered" }).getByRole("button", { name: "OK" }).click();
+  await page.evaluate(() => dispatchEvent(new Event("focus")));
+  await page.waitForTimeout(500);
+  await expect(page.getByRole("status", { name: "Recovered" })).toBeHidden();
   await rename(join(vault, "away.pdf"), join(assets, name!));
   await page.evaluate(() => dispatchEvent(new Event("focus")));
   await expect.poll(() => redSquare(page)).not.toBeNull();

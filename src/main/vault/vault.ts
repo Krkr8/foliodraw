@@ -33,6 +33,7 @@ import { History } from "./history";
 import { checkId, isId } from "./ids";
 import { BadName, checkName, DOCUMENT_ENDING, nameKey, usableName } from "./names";
 import { headIn, readHead } from "./pageHead";
+import { emptyPage, PageLists } from "./pageLists";
 import { byPosition, positionAfter, positionsAfter } from "../../shared/positions";
 
 /** FolioDraw's own folder inside the vault. */
@@ -54,6 +55,9 @@ const IMAGE_ENDINGS: Record<string, string> = {
 
 /** Marks damaged pages that were put aside. */
 const DAMAGED = ".damaged-";
+/** Documents that are being made. */
+const UNFINISHED = ".new-";
+const LEFTOVER_AFTER_MS = 24 * 60 * 60 * 1000;
 /** On Windows these could lead out of the vault; on Linux they're ordinary letters. */
 const NOT_IN_PATHS = process.platform === "win32" ? /[\\:]/ : /\0/;
 
@@ -67,6 +71,9 @@ const digest = (text: string) => createHash("sha256").update(text).digest("base6
 
 /** `head` is what the file says about the page, if it can be read. */
 type Found = { conflict: PageFile; rev: string } | { replaces: string | null; head?: PageHead };
+
+/** `isUntouched`: a page of a PDF that has no file of its own, because nobody has changed it yet. */
+type Read = LoadedPage & { isUntouched?: boolean };
 
 /** Reads without waiting for anything else in between; null if there's no file. */
 function digestNow(file: string): string | null {
@@ -87,6 +94,7 @@ export class Vault {
   private readonly written = new Map<string, string>();
 
   private readonly history: History;
+  private readonly lists = new PageLists();
 
   /** What's going on with each page or document, so changes to the same one wait for each other. */
   private readonly turns = new Map<string, Promise<unknown>>();
@@ -170,23 +178,15 @@ export class Vault {
 
   private newPage(document: DocumentFile, position: string, details: { size?: PageSize; paper?: PaperStyle | null; pdf?: PdfPlace } = {}): PageFile {
     const { notebook } = document;
-    return {
-      type: "excalidraw",
-      version: 2,
-      source: "foliodraw",
-      folio: {
-        format: 1,
-        id: randomUUID(),
-        docId: document.id,
-        position: this.stamp(position),
-        deleted: this.stamp(false),
-        ...(notebook && { size: this.stamp(details.size ?? notebook.size.v), paper: this.stamp(details.paper ?? null) }),
-        ...(details.pdf && { pdf: details.pdf }),
-      },
-      elements: [],
-      appState: { viewBackgroundColor: "#ffffff" },
-      files: {},
-    };
+    return emptyPage({
+      format: 1,
+      id: randomUUID(),
+      docId: document.id,
+      position: this.stamp(position),
+      deleted: this.stamp(false),
+      ...(notebook && { size: this.stamp(details.size ?? notebook.size.v), paper: this.stamp(details.paper ?? null) }),
+      ...(details.pdf && { pdf: details.pdf }),
+    });
   }
 
   private newDocument(kind: DocumentKind, size: PageSize = A4): DocumentFile {
@@ -218,14 +218,13 @@ export class Vault {
     await this.make(parent, path, document, async (temp) => {
       const file = await this.keepPdf(join(temp, "assets"), source);
       const positions = generateNKeysBetween(null, null, sizes.length);
-      const waiting = sizes.map((size, i) => this.newPage(document, positions[i]!, { size, pdf: { file, page: i + 1 } }));
-      // Nobody sees this folder yet, so the files don't have to appear in one step.
-      const work = async () => {
-        for (let page = waiting.pop(); page; page = waiting.pop()) await writeFile(join(temp, "pages", `${page.folio.id}.json`), JSON.stringify(page), { flush: true });
-      };
-      await Promise.all(Array.from({ length: 32 }, work));
+      await this.lists.write(temp, document.id, this.pagesOf(document, file, sizes, positions));
     });
     return path;
+  }
+
+  private pagesOf(document: DocumentFile, file: string, sizes: readonly PageSize[], positions: string[]): PageHead[] {
+    return sizes.map((size, i) => this.newPage(document, positions[i]!, { size, pdf: { file, page: i + 1 } }).folio);
   }
 
   /** Stores a PDF under the digest of what's in it, which is its id. */
@@ -256,19 +255,21 @@ export class Vault {
   }
 
   /** Writes a new document. */
-  private async make(parent: string, path: string, document: DocumentFile, fill: (temp: string) => Promise<void>): Promise<void> {
-    // Made under a hidden name first, so a half-made document never shows up.
-    const temp = join(this.locateFolder(parent), `.new-${document.id}`);
-    try {
-      await mkdir(join(temp, "pages"), { recursive: true });
-      await mkdir(join(temp, "assets"));
-      await writeAtomic(join(temp, "document.json"), JSON.stringify(document));
-      await fill(temp);
-      await renameWithRetry(temp, this.locate(path));
-    } catch (error) {
-      await rm(temp, { recursive: true, force: true });
-      throw error;
-    }
+  private make(parent: string, path: string, document: DocumentFile, fill: (temp: string) => Promise<void>): Promise<void> {
+    return this.inTurn(document.id, async () => {
+      // Made under a hidden name first, so a half-made document never shows up.
+      const temp = join(this.locateFolder(parent), `${UNFINISHED}${document.id}`);
+      try {
+        await mkdir(join(temp, "pages"), { recursive: true });
+        await mkdir(join(temp, "assets"));
+        await writeAtomic(join(temp, "document.json"), JSON.stringify(document));
+        await fill(temp);
+        await renameWithRetry(temp, this.locate(path));
+      } catch (error) {
+        await rm(temp, { recursive: true, force: true });
+        throw error;
+      }
+    });
   }
 
   /** Opens a document: what it is and which pages it has. Their shapes come with `readPage`. */
@@ -276,10 +277,13 @@ export class Vault {
     const document = await this.ownIds(path, await this.readDocument(path));
     const folder = join(this.locate(path), "pages");
     const skipped: string[] = [];
-    const unreadable: string[] = [];
+    // The list first: a page that gets its own file in the meantime is in one of them.
+    const { pages: listed, unreadable } = await this.lists.read(this.locate(path), document.id);
     let problem: unknown;
+    const names = await readdir(folder);
+    for (const name of names) listed.delete(name.slice(0, -".json".length));
     const heads = await Promise.all(
-      (await readdir(folder))
+      names
         .filter((name) => name.endsWith(".json") && !name.startsWith(".") && !name.includes(DAMAGED))
         .map(async (name): Promise<PageHead[]> => {
           const pageId = name.slice(0, -".json".length);
@@ -296,7 +300,7 @@ export class Vault {
           return [head];
         }),
     );
-    const pages = heads.flat();
+    const pages = [...heads.flat(), ...listed.values()];
     if (!pages.length) throw problem ?? new DamagedPage("None of its pages can be read");
     const there = pages.filter((page) => !page.deleted.v).sort(byPosition);
     if (!there.length) {
@@ -343,12 +347,24 @@ export class Vault {
   }
 
   /** Reads one page as it is on disk. */
-  private async read(docPath: string, pageId: string): Promise<LoadedPage> {
-    const text = await readFile(this.locate(`${docPath}/pages/${checkId(pageId)}.json`), "utf8");
-    return { page: parsePage(text), rev: digest(text), recovered: false };
+  private async read(docPath: string, pageId: string): Promise<Read> {
+    try {
+      const text = await readFile(this.locate(`${docPath}/pages/${checkId(pageId)}.json`), "utf8");
+      return { page: parsePage(text), rev: digest(text), recovered: false };
+    } catch (error) {
+      const page = (error as NodeJS.ErrnoException).code === "ENOENT" && (await this.untouched(docPath, pageId));
+      if (!page) throw error;
+      return { page, rev: digest(JSON.stringify(page)), recovered: false, isUntouched: true };
+    }
   }
 
-  private async readOrRecover(docPath: string, pageId: string): Promise<LoadedPage> {
+  private async untouched(docPath: string, pageId: string): Promise<PageFile | null> {
+    const { pages } = await this.lists.read(this.locate(docPath), (await this.readDocument(docPath)).id);
+    const head = pages.get(pageId);
+    return head ? emptyPage(head) : null;
+  }
+
+  private async readOrRecover(docPath: string, pageId: string): Promise<Read> {
     try {
       return await this.read(docPath, pageId).catch(() => wait(300).then(() => this.read(docPath, pageId)));
     } catch (error) {
@@ -360,15 +376,17 @@ export class Vault {
 
   /** Reads a page, and brings a damaged one back from its history. */
   async readPage(docPath: string, pageId: string): Promise<LoadedPage> {
-    const loaded = await this.inTurn(checkId(pageId), () => this.readOrRecover(docPath, pageId));
-    this.recordLater(loaded.page);
+    const { isUntouched, ...loaded } = await this.inTurn(checkId(pageId), () => this.readOrRecover(docPath, pageId));
+    if (!isUntouched) this.recordLater(loaded.page);
     return loaded;
   }
 
   /** Reads a page that's already open, unless its file still holds what `rev` stands for. */
   async readPageIfChanged(docPath: string, pageId: string, rev: string): Promise<LoadedPage | null> {
-    const loaded = await this.inTurn(checkId(pageId), () => this.read(docPath, pageId));
+    const { isUntouched, ...loaded } = await this.inTurn(checkId(pageId), () => this.read(docPath, pageId));
     if (loaded.rev === rev) return null;
+    // It had a file of its own, which is gone. The page isn't empty because of that.
+    if (isUntouched) throw Object.assign(new Error("ENOENT: the page's file is gone"), { code: "ENOENT" });
     if (loaded.rev !== this.written.get(`${docPath}/pages/${pageId}.json`)) this.recordLater(loaded.page);
     return loaded;
   }
@@ -443,18 +461,14 @@ export class Vault {
       await mkdir(assets, { recursive: true });
       const file = await this.keepPdf(assets, source);
       const others = await this.reposition(docPath, moved);
-      const added: PageChange[] = [];
-      try {
-        for (const [i, size] of sizes.entries()) added.push(await this.writeNewPage(docPath, document, positions[i]!, { size, pdf: { file, page: i + 1 } }));
-      } catch (error) {
-        for (const { head } of added) await rm(this.locate(`${docPath}/pages/${head.id}.json`), { force: true }).catch(() => {});
-        throw error;
-      }
-      return [...added, ...others];
+      const added = this.pagesOf(document, file, sizes, positions);
+      const { name, text } = await this.lists.write(this.locate(docPath), document.id, added);
+      this.written.set(`${docPath}/${name}`, digest(text));
+      return [...added.map((head) => ({ head, rev: digest(JSON.stringify(emptyPage(head))) })), ...others];
     });
   }
 
-  private async writeNewPage(docPath: string, document: DocumentFile, position: string, details?: { size?: PageSize; paper?: PaperStyle | null; pdf?: PdfPlace }): Promise<PageChange> {
+  private async writeNewPage(docPath: string, document: DocumentFile, position: string, details?: { size?: PageSize; paper?: PaperStyle | null }): Promise<PageChange> {
     const page = this.newPage(document, position, details);
     const text = JSON.stringify(page);
     const path = `${docPath}/pages/${page.folio.id}.json`;
@@ -548,8 +562,15 @@ export class Vault {
 
     const folder = join(this.locate(path), "pages");
     const copy: DocumentFile = { ...document, id: randomUUID() };
+    const names = await readdir(folder);
+    const { pages: listed, names: oldLists } = await this.lists.read(this.locate(path), document.id);
+    for (const name of names) listed.delete(name.slice(0, -".json".length));
+    if (listed.size) {
+      const own = [...listed.values()].map((head) => ({ ...head, id: randomUUID(), docId: copy.id }));
+      await this.lists.write(this.locate(path), copy.id, own);
+    }
     const old: string[] = [];
-    for (const name of await readdir(folder)) {
+    for (const name of names) {
       const pageId = name.slice(0, -".json".length);
       if (!name.endsWith(".json") || !isId(pageId)) continue;
       // The shared history is still the copy's best source for a damaged page.
@@ -562,6 +583,7 @@ export class Vault {
     // The document's own id comes last: until then, the old pages count and the new ones don't.
     await writeAtomic(join(this.locate(path), "document.json"), JSON.stringify(copy));
     for (const name of old) await rm(join(folder, name));
+    for (const name of oldLists) await rm(join(this.locate(path), name));
     return copy;
   }
 
@@ -578,9 +600,23 @@ export class Vault {
     return this.inTurn(page.folio.id, () => this.history.record(page));
   }
 
-  /** Clears out old versions. */
+  /** Clears out old versions, and what's left of imports that never ended, for example because the power went out. */
   async tidy(): Promise<void> {
     await this.remember(() => this.history.prune());
+    await this.remember(() => this.clearLeftovers(this.root));
+  }
+
+  private async clearLeftovers(folder: string): Promise<void> {
+    for (const entry of await readdir(folder, { withFileTypes: true })) {
+      const path = join(folder, entry.name);
+      const isLeftover = entry.isDirectory() ? entry.name.startsWith(UNFINISHED) : /^\..+\.tmp$/.test(entry.name);
+      // Another device may be importing into the same folder right now.
+      if (isLeftover && this.now() - (await stat(path)).mtimeMs > LEFTOVER_AFTER_MS) await rm(path, { recursive: true, force: true });
+      else if (entry.isDirectory() && !entry.name.startsWith(".")) {
+        const inside = isDocument(entry.name) ? join(path, "assets") : path;
+        await this.clearLeftovers(inside).catch(() => {}); // the others can still be cleared
+      }
+    }
   }
 
   /** True if the page at this path is exactly what we last saved there. */
@@ -718,13 +754,12 @@ export class Vault {
   }
 
   private async modified(path: string): Promise<number> {
-    try {
-      const folder = join(this.locate(path), "pages");
+    const newestIn = async (folder: string) => {
       const times = await Promise.all((await readdir(folder)).map(async (name) => (await stat(join(folder, name))).mtimeMs));
-      return Math.max(0, ...times);
-    } catch {
-      return 0;
-    }
+      return times.reduce((newest, time) => Math.max(newest, time), 0);
+    };
+    const times = await Promise.all(["pages", "lists"].map((name) => newestIn(join(this.locate(path), name)).catch(() => 0)));
+    return Math.max(...times);
   }
 
   private async findAsset(docPath: string, fileId: string): Promise<string | undefined> {

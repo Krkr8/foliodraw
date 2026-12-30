@@ -3,6 +3,7 @@ import type { DocumentKind, TreeNode } from "../shared/types";
 import { SaveProblems } from "./editor/SaveProblems";
 import { dropSessions, followSessions, pathsById, relocateSessions, saveAll } from "./editor/sessions";
 import { Editor } from "./editor/Editor";
+import { allFinished } from "./running";
 import { SettingsDialog } from "./settings/SettingsDialog";
 import { Sidebar, type Wanted } from "./sidebar/Sidebar";
 import { UpdateBanner } from "./update/UpdateBanner";
@@ -88,7 +89,7 @@ function Workspace() {
       removeEventListener("focus", look);
     };
   }, []);
-  useEffect(() => window.folio.onBeforeClose(() => saveAll()), []);
+  useEffect(() => window.folio.onBeforeClose(saveAll, allFinished), []);
 
   const open = (path: string | null) => {
     if (path === current.current.opened.path) return;

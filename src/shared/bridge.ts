@@ -33,6 +33,8 @@ export interface FinalPdfPage {
   /** `of` is how many pages that PDF has. */
   pdf?: PdfPlace & { of: number };
   printed: boolean;
+  /** Where something is written on a page of a PDF, in points from its top left corner: left, top, right, bottom. */
+  ink?: [number, number, number, number][];
 }
 
 /** A PDF that's ready. It waits on the disk until `saveAs` takes it. */
@@ -46,8 +48,11 @@ export interface FolioBridge {
   /** True only in the end-to-end tests. */
   isTest: boolean;
   version(): Promise<string>;
-  /** Runs before the window closes. If it fails or takes long, the user is asked what to do. */
-  onBeforeClose(save: () => Promise<void>): Unsubscribe;
+  /**
+   * `save` runs before the window closes. If it fails or takes long, the user is
+   * asked what to do. After it, the app waits for `finish`, without its window.
+   */
+  onBeforeClose(save: () => Promise<void>, finish: () => Promise<void>): Unsubscribe;
   /** Asks where to save a file and saves it there; false if the user changes their mind. */
   saveAs(name: string, content: Uint8Array | FinishedPdf): Promise<boolean>;
   pdf: {

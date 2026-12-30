@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Dialog } from "../Dialog";
+import { UnusablePdf } from "../pdf/pdfFile";
 import type { ExportFormat, ExportSource } from "./exporting";
 
 const FORMATS: Record<ExportFormat, [label: string, detail: string]> = {
@@ -46,8 +47,9 @@ export function ExportDialog({ source, onClose }: { source: ExportSource; onClos
         if (notes.length) setNotes(notes);
         else onClose();
       } else setProblem("");
-    } catch {
-      // The problem is already set.
+    } catch (error) {
+      if (error instanceof UnusablePdf) setProblem("The PDF behind these pages can't be read. Is it still in the document's assets folder? If another program syncs the folder, wait until it's done.");
+      // Otherwise the problem is already set.
     }
     setState("ready");
   };
