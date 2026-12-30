@@ -15,6 +15,7 @@ export const WhiteboardIcon = icon(<><rect x="4" y="5" width="16" height="14" rx
 export const NotebookIcon = icon(<><rect x="6" y="4" width="13" height="16" rx="1.5" /><path d="M4 8.5h4M4 12h4M4 15.5h4" /></>);
 export const PdfIcon = icon(<><path d="M13.5 4H7.5A1.5 1.5 0 0 0 6 5.5v13A1.5 1.5 0 0 0 7.5 20h9a1.5 1.5 0 0 0 1.5-1.5v-10L13.5 4Z" /><path d="M13.5 4v4.5H18M9 12.5h6M9 16h4" /></>);
 export const ImportPdfIcon = icon(<><path d="M18 11V8.5L13.5 4H7.5A1.5 1.5 0 0 0 6 5.5v13A1.5 1.5 0 0 0 7.5 20H11" /><path d="M13.5 4v4.5H18M18 14.5V21M15 18l3 3 3-3" /></>);
+export const NoteIcon = icon(<><path className="note-paper" stroke="none" d="M5 6.5A1.5 1.5 0 0 1 6.5 5h11A1.5 1.5 0 0 1 19 6.5v7.8L14.3 19H6.5A1.5 1.5 0 0 1 5 17.5v-11Z" /><path d="M5 6.5A1.5 1.5 0 0 1 6.5 5h11A1.5 1.5 0 0 1 19 6.5v7.8L14.3 19H6.5A1.5 1.5 0 0 1 5 17.5v-11Z" /><path d="M14.3 19v-3.2a1.5 1.5 0 0 1 1.5-1.5H19" /></>);
 export const PlusIcon = icon(<path d="M12 5.5v13M5.5 12h13" />);
 export const MoreIcon = icon(<path d="M6 12h.01M12 12h.01M18 12h.01" strokeWidth="2.6" />);
 export const PaperIcon = icon(<><rect x="5" y="4" width="14" height="16" rx="1.5" /><path d="M9 4v16M5 9h14M5 14h14" /></>);

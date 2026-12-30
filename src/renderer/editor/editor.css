@@ -41,3 +41,67 @@
   position: relative;
   height: 100%;
 }
+.sticky-notes {
+  position: absolute;
+  z-index: 4;
+  right: 68px;
+  bottom: 16px;
+  display: flex;
+  padding: 2px;
+  border: 1px solid var(--ui-border);
+  border-radius: 10px;
+  background: var(--ui-surface);
+  color: var(--ui-text);
+}
+@container (max-width: 729px) {
+  .sticky-notes {
+    right: 16px;
+    bottom: 160px;
+  }
+}
+.sticky-notes > button {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+}
+.sticky-notes .note-paper {
+  fill: var(--note);
+}
+:root[data-theme="dark"] .sticky-notes .note-paper,
+:root[data-theme="dark"] .note-colors button {
+  filter: invert(93%) hue-rotate(180deg);
+}
+.sticky-notes > .note-colors-button {
+  width: 28px;
+}
+.note-colors-button svg {
+  width: 14px;
+  height: 14px;
+  rotate: -90deg;
+}
+.note-colors {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  display: flex;
+  gap: 4px;
+  padding: 6px;
+  border: 1px solid var(--ui-border);
+  border-radius: 10px;
+  background: var(--ui-surface);
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.18);
+}
+.note-colors button {
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 1px solid rgb(0 0 0 / 0.15);
+  border-radius: 8px;
+}
+.note-colors button[aria-checked="true"] {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: 1px;
+}
