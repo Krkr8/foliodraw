@@ -7,14 +7,17 @@ import type { OpenDocument, PageChange, PageHead } from "../../shared/types";
 import { Board } from "../editor/Board";
 import { onSaveAll, openPage, type Session } from "../editor/sessions";
 import { PaperIcon } from "../icons";
+import { createPageImages, type PageImages } from "../pdf/pageImages";
+import { UnusablePdf } from "../pdf/pdfFile";
+import { createPdfPages } from "../pdf/pdfPages";
 import { Menu, type MenuEntry } from "../sidebar/Menu";
-import { keepInReach, placeOf, scrollTo, startAt, viewOf, type Look } from "./look";
+import { keepInReach, placeOf, scrollTo, startAt, viewOf, wantedPages, type Look } from "./look";
 import { DeletedPages } from "./DeletedPages";
 import { attachDrop } from "./dropDrawing";
 import { notebookSource } from "./exportNotebook";
 import { NotebookDialog } from "./NotebookDialog";
 import { PageBar } from "./PageBar";
-import { createPageStore, type PageStore } from "./pageStore";
+import { createPageStore, isBusy, type PageStore } from "./pageStore";
 import { Paper, type PaperHandle } from "./Paper";
 import { lastPlace, rememberPlace } from "./places";
 
@@ -39,7 +42,7 @@ export function Notebook({ path, opened, onNotice }: Props) {
   const now = useRef({ path, pages: opened.pages, document: opened.document, page: opened.pages[0]!.id, look: null as Look | null });
   now.current.path = path;
   const paper = useRef<PaperHandle>(null);
-  const board = useRef<{ api: ExcalidrawImperativeAPI; store: PageStore<Session> } | null>(null);
+  const board = useRef<{ api: ExcalidrawImperativeAPI; store: PageStore<Session>; images: PageImages } | null>(null);
   const [start] = useState(() => ({ elements: [], appState: { viewBackgroundColor: "transparent" } }));
 
   /** What the controls show. */
@@ -66,15 +69,32 @@ export function Notebook({ path, opened, onNotice }: Props) {
   const drawPaper = () => {
     const { look, pages, document } = now.current;
     if (!look || !board.current) return;
-    const { store } = board.current;
+    const { store, images } = board.current;
     const { side, paper: usual } = document.notebook!;
     const own = new Map(pages.map(({ id, paper }) => [id, paper?.v]));
+    const printed = new Set(pages.flatMap(({ id, pdf }) => (pdf ? [id] : [])));
     const loaded = new Set(store.loaded());
     paper.current?.draw(store.slots, look, {
       side: side.v,
       paperOf: (id) => own.get(id) ?? usual.v,
-      noteOn: (id) => (store.failed.has(id) ? "This page can't be read." : store.tooMuch && !loaded.has(id) ? "Zoom in to see this page." : null),
+      picturesOf: (id) => (printed.has(id) ? images.picturesOf(id) : null),
+      noteOn: (id) =>
+        store.failed.has(id)
+          ? "This page can't be read."
+          : store.tooMuch && !loaded.has(id)
+            ? "Zoom in to see this page."
+            : images.failed.has(id)
+              ? "This page of the PDF can't be shown."
+              : null,
     });
+  };
+  /** Asks for the PDF pages in view, and the ones near them. */
+  const wantPictures = () => {
+    const { look, pages } = now.current;
+    if (!look || !board.current) return;
+    const { store, images } = board.current;
+    const printed = new Set(pages.flatMap(({ id, pdf }) => (pdf ? [id] : [])));
+    images.want(printed.size ? wantedPages(store.slots, look).filter(({ id }) => printed.has(id)) : [], look.zoom * devicePixelRatio);
   };
 
   /** Follows the window: loads pages, remembers the place, and keeps the pages in reach. */
@@ -92,6 +112,7 @@ export function Notebook({ path, opened, onNotice }: Props) {
     const view = viewOf(now.current.look);
     now.current.page = slotAt(slots, (view.top + view.bottom) / 2).id;
     rememberPlace(docId, placeOf(slots, now.current.page, now.current.look));
+    wantPictures();
     drawPaper();
     updateControls();
     void store.show(view);
@@ -274,7 +295,20 @@ export function Notebook({ path, opened, onNotice }: Props) {
         }
       },
     });
-    board.current = { api, store };
+    const pdfs = createPdfPages(() => now.current.path);
+    const images = createPageImages({
+      draw(id, region, signal) {
+        const place = now.current.pages.find((page) => page.id === id)?.pdf;
+        return place ? pdfs.draw(place, region, signal) : Promise.reject(new Error("Not a PDF page"));
+      },
+      onReady: drawPaper,
+      onFailed(id, error) {
+        if (error instanceof UnusablePdf) onNotice("The PDF can't be read, so its pages are empty here. Is it still in the document's assets folder? What you write is saved.");
+        else onNotice(`Page ${numberOf(id)} can't be shown as it is in the PDF. You can still write on it.`);
+      },
+      mayDraw: () => !isBusy(api),
+    });
+    board.current = { api, store, images };
     if (window.folio.isTest) (window as unknown as { __slots: () => readonly Slot[] }).__slots = () => store.slots;
     const { zoom, ...scroll } = startAt(store.slots, lastPlace(docId), api.getAppState());
     api.updateScene({ appState: { ...scroll, zoom: { value: zoom as NormalizedZoomValue } } });
@@ -285,6 +319,7 @@ export function Notebook({ path, opened, onNotice }: Props) {
       const isChanged = (id: string) => !paths || paths.includes(`${now.current.path}/pages/${id}.json`);
       quietly(refresh().then(() => store.retry([...store.failed].filter(isChanged))));
       for (const id of store.loaded()) if (isChanged(id)) quietly(store.session(id)!.check());
+      images.retry();
     };
     const onFocus = () => check();
     const forget = vault.onChange((paths) => paths.some((changed) => changed.startsWith(`${now.current.path}/`)) && check(paths));
@@ -294,9 +329,13 @@ export function Notebook({ path, opened, onNotice }: Props) {
       api.addFiles(Object.values(files));
       store.add(elements, (clientX - offsetLeft) / zoom.value - scrollX, (clientY - offsetTop) / zoom.value - scrollY);
     });
+    // Excalidraw hears about it first, so a stroke has ended by then.
+    const onUp = () => setTimeout(images.wake);
+    addEventListener("pointerup", onUp);
     addEventListener("blur", save);
     addEventListener("focus", onFocus);
     return () => {
+      removeEventListener("pointerup", onUp);
       removeEventListener("blur", save);
       removeEventListener("focus", onFocus);
       forget();
@@ -304,6 +343,8 @@ export function Notebook({ path, opened, onNotice }: Props) {
       stopDrops();
       cancelAnimationFrame(turning.current);
       store.close();
+      images.close();
+      pdfs.close();
       board.current = null;
     };
   };

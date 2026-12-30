@@ -1,7 +1,8 @@
-import type { PDFDocumentProxy } from "pdfjs-dist";
+import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import rendererSrc from "pdfjs-dist/build/pdf.renderer.min.mjs?url";
 import workerSrc from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import type { PageSize } from "../../shared/types";
+import type { Region } from "./pageImages";
 
 /** Units on the canvas for one PDF point: 96 and 72 of them are an inch. */
 const UNITS = 96 / 72;
@@ -17,6 +18,10 @@ export interface PdfSource {
 export interface PdfFile {
   /** The size of every page as a PDF reader shows it: turned and cropped. */
   sizes(): Promise<PageSize[]>;
+  /** Draws a part of a page, which counts from 1. */
+  draw(page: number, region: Region, signal: AbortSignal): Promise<ImageBitmap>;
+  /** The file couldn't be read any more; it has to be opened again. */
+  isBroken(): boolean;
   close(): void;
 }
 
@@ -39,8 +44,13 @@ const load = async () => {
 
 export async function openPdf(source: PdfSource): Promise<PdfFile> {
   const { getDocument, PDFDataRangeTransport } = await load();
-  let fail: (error: unknown) => void;
-  const unreadable = new Promise<never>((_, reject) => (fail = reject));
+  let isBroken = false;
+  let reject: (error: unknown) => void;
+  const unreadable = new Promise<never>((_, no) => (reject = no));
+  const fail = (error: unknown) => {
+    isBroken = true;
+    reject(error);
+  };
   unreadable.catch(() => {}); // whoever waits for something from the file hears about it
 
   class Parts extends PDFDataRangeTransport {
@@ -85,6 +95,27 @@ export async function openPdf(source: PdfSource): Promise<PdfFile> {
           }),
         ),
       ),
+    async draw(number, { scale, x, y, width, height }, signal) {
+      const page = await orFail(pdf.getPage(number));
+      signal.throwIfAborted();
+      // pdf.js draws in a worker of its own and only hands the finished picture over.
+      const canvas = document.createElement("canvas");
+      [canvas.width, canvas.height] = [width, height];
+      let drawing: RenderTask | undefined;
+      const stop = () => drawing?.cancel();
+      signal.addEventListener("abort", stop);
+      try {
+        drawing = page.render({ canvas, viewport: page.getViewport({ scale: UNITS * scale, offsetX: -x, offsetY: -y }) });
+        await orFail(drawing.promise);
+        signal.throwIfAborted();
+        return await createImageBitmap(canvas);
+      } finally {
+        signal.removeEventListener("abort", stop);
+        canvas.width = 0; // gives its memory back now
+        page.cleanup();
+      }
+    },
+    isBroken: () => isBroken,
     close: () => void task.destroy(),
   };
 }

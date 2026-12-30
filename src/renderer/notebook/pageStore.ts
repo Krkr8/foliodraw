@@ -91,6 +91,8 @@ interface Placed {
 type Capture = Parameters<ExcalidrawImperativeAPI["updateScene"]>[0]["captureUpdate"];
 
 const isHeld = (state: AppState) => !!state.newElement || !!state.multiElement || state.selectedElementsAreBeingDragged || state.isResizing || state.isRotating;
+/** Something is being drawn, moved or erased right now. */
+export const isBusy = (api: ExcalidrawImperativeAPI) => isHeld(api.getAppState()) || isErasing(api);
 const asMap = (elements: readonly ExcalidrawElement[]) => new Map(elements.map((element) => [element.id, element]));
 
 export function createPageStore<S extends PageSession>({
@@ -120,7 +122,7 @@ export function createPageStore<S extends PageSession>({
   let tooMuch = false;
   let closed = false;
 
-  const inUse = () => isHeld(api.getAppState()) || isErasing(api);
+  const inUse = () => isBusy(api);
   /** Always the canvas itself: Excalidraw reports a change a moment after it happened. */
   const onCanvas = () => api.getSceneElementsIncludingDeleted();
   // What was there before a dropped drawing replaced it.
