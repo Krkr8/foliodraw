@@ -69,6 +69,7 @@ export function registerIpc({ settings, library, updater, vaults }: { settings: 
     "createFolder",
     "createDocument",
     "importPdf",
+    "insertPdf",
     "open",
     "pathOf",
     "readPage",

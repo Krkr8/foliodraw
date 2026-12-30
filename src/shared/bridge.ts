@@ -80,6 +80,8 @@ export interface FolioBridge {
     writePage(docPath: string, page: PageFile, rev: string): Promise<SaveResult>;
     /** Adds a page to a notebook, after another one or as the first. The new page comes first in the result; others may have moved. */
     addPage(docPath: string, after: string | null, details?: { size?: PageSize; paper?: PaperStyle | null }): Promise<[PageChange, ...PageChange[]]>;
+    /** Adds a page for each page of a PDF, after another page or first. They come first in the result; others may have moved. */
+    insertPdf(docPath: string, after: string | null, file: File, pages: PageSize[]): Promise<PageChange[]>;
     /** The last one deleted comes first. `changePage` brings them back. */
     deletedPages(docPath: string): Promise<DeletedPage[]>;
     /** Puts a page after another one, or first. Returns every page that got a new position. */

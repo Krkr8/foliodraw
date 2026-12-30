@@ -55,6 +55,7 @@ const bridge: FolioBridge = {
     createFolder: ask("vault:createFolder"),
     createDocument: ask("vault:createDocument"),
     importPdf: async (parent, name, file, pages) => ask("vault:importPdf")(parent, name, await sourceOf(file), pages),
+    insertPdf: async (docPath, after, file, pages) => ask("vault:insertPdf")(docPath, after, await sourceOf(file), pages),
     open: ask("vault:open"),
     pathOf: ask("vault:pathOf"),
     readPage: ask("vault:readPage"),
