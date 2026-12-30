@@ -24,12 +24,15 @@ const sourceOf = async (file: File) => webUtils.getPathForFile(file) || new Uint
 const bridge: FolioBridge = {
   isTest: process.env.FOLIODRAW_TEST === "1",
   version: ask("version"),
-  onBeforeClose: (save) =>
-    listen<void>("window:before-close")(() => {
-      save().then(
-        () => ipcRenderer.send("window:saved", true),
-        () => ipcRenderer.send("window:saved", false),
+  onBeforeClose: (save, finish) =>
+    listen<void>("window:before-close")(async () => {
+      const saved = await save().then(
+        () => true,
+        () => false,
       );
+      ipcRenderer.send("window:saved", saved);
+      await finish();
+      ipcRenderer.send("window:finished");
     }),
   saveAs: ask("saveAs"),
   pdf: {

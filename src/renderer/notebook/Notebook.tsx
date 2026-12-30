@@ -17,6 +17,7 @@ import { DeletedPages } from "./DeletedPages";
 import { attachDrop } from "./dropDrawing";
 import { notebookSource } from "./exportNotebook";
 import { NotebookDialog } from "./NotebookDialog";
+import { finishFirst } from "../running";
 import { PageBar } from "./PageBar";
 import { createPageStore, isBusy, type PageStore } from "./pageStore";
 import { Paper, type PaperHandle } from "./Paper";
@@ -446,7 +447,7 @@ export function Notebook({ path, opened, onNotice }: Props) {
         onChange={(event) => {
           const file = event.target.files![0];
           event.target.value = "";
-          if (file) void insert(file);
+          if (file) void finishFirst(insert(file));
         }}
       />
       {done && (

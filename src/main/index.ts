@@ -11,6 +11,9 @@ import { Updater } from "./update/updater";
 import { VaultHolder } from "./vault/holder";
 import { loadWindowState, saveWindowState } from "./windowState";
 
+// Node writes four files at a time. Importing a PDF of 1,000 pages, each safely on the disk, is up to three times as fast with more.
+process.env.UV_THREADPOOL_SIZE ??= "32";
+
 if (process.env.FOLIODRAW_USER_DATA) app.setPath("userData", process.env.FOLIODRAW_USER_DATA);
 if (process.env.FOLIODRAW_TEST) {
   // Tests run several windows at once; covered ones must keep drawing.

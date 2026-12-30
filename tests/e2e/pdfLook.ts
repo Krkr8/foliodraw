@@ -26,7 +26,7 @@ export const square = (page: Page, number: number, color: "red" | "blue") =>
     const { data } = paper.getContext("2d")!.getImageData(0, from, paper.width, to - from);
     const box = { left: Infinity, top: Infinity, right: -1, bottom: -1 };
     for (let i = 0; i < data.length; i += 4) {
-      if (color === "red" ? data[i]! < 200 || data[i + 1]! > 60 : data[i + 2]! < 200 || data[i]! > 60) continue;
+      if (color === "red" ? data[i]! < 200 || data[i + 1]! > 60 : data[i + 2]! < 200 || data[i]! > 60 || data[i + 1]! > 60) continue; // Windows gives letters blue edges, with green in them
       const [x, y] = [(i / 4) % paper.width, Math.floor(i / 4 / paper.width) + from];
       box.left = Math.min(box.left, x);
       box.right = Math.max(box.right, x + 1);

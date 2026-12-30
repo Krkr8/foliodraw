@@ -118,7 +118,7 @@ test("a file of 1,000 pages is there quickly", async () => {
   await choose(page, () => page.getByRole("button", { name: "Import PDF" }).first().click(), [join(folder, "Book.pdf")]);
   await expect(page.locator("[data-page='1 / 1000']")).toBeVisible();
   console.log(`importing 1,000 pages: ${Date.now() - start} ms`);
-  expect(Date.now() - start).toBeLessThan(process.env.CI ? 10_000 : 4_000);
+  expect(Date.now() - start).toBeLessThan(process.env.CI ? 10_000 : process.platform === "win32" ? 6_000 : 4_000);
   await close();
 });
 
@@ -134,4 +134,17 @@ test("closing the app waits for an import", async () => {
   await app.close();
   expect((await readdir(vault)).filter((name) => name.startsWith(".new-"))).toEqual([]);
   expect(await readdir(join(vault, "Long.folio", "pages"))).toHaveLength(2000);
+});
+
+test("closing the app right after choosing PDFs still imports them", async () => {
+  const vault = await tempDir();
+  const folder = await tempDir();
+  const files = ["Book.pdf", "Slides.pdf"].map((name) => join(folder, name));
+  await writeFile(files[0]!, await makePdf(Array.from({ length: 300 }, () => ({}))));
+  await writeFile(files[1]!, await makePdf([{}, {}]));
+  const { app, page } = await launchApp({ vault, document: null });
+  await choose(page, () => page.getByRole("button", { name: "Import PDF" }).first().click(), files);
+  await app.close();
+  expect(await readdir(join(vault, "Book.folio", "pages"))).toHaveLength(300);
+  expect(await readdir(join(vault, "Slides.folio", "pages"))).toHaveLength(2);
 });
