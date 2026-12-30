@@ -23,14 +23,15 @@ const isLength = (value: unknown) => Number.isFinite(value) && (value as number)
 /** Checks a page's `folio` block, or throws `DamagedPage`. */
 export function checkHead(folio: unknown): PageHead {
   if (!isObject(folio)) throw new DamagedPage("Not a FolioDraw page");
-  const { id, docId, position, deleted, size, paper } = folio;
+  const { id, docId, position, deleted, size, paper, pdf } = folio;
   const complete =
     typeof id === "string" &&
     typeof docId === "string" &&
     isStamped(position, (v) => typeof v === "string") &&
     isStamped(deleted, (v) => typeof v === "boolean") &&
     (size === undefined || isStamped(size, (v) => isObject(v) && isLength(v.width) && isLength(v.height))) &&
-    (paper === undefined || isStamped(paper, (v) => [null, "blank", "grid", "lines", "dots"].includes(v as null)));
+    (paper === undefined || isStamped(paper, (v) => [null, "blank", "grid", "lines", "dots"].includes(v as null))) &&
+    (pdf === undefined || (isObject(pdf) && typeof pdf.file === "string" && /^[\w-]{1,128}$/.test(pdf.file) && Number.isInteger(pdf.page) && (pdf.page as number) > 0));
   if (!complete) throw new DamagedPage("Its details are missing");
   return folio as unknown as PageHead;
 }

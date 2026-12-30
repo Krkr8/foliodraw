@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
 import type { DocumentKind, TreeNode } from "../../shared/types";
-import { ChevronIcon, NotebookIcon, WhiteboardIcon } from "../icons";
+import { ChevronIcon, NotebookIcon, PdfIcon, WhiteboardIcon } from "../icons";
 import { NameField } from "./NameField";
 
 export type Editing = { type: "new"; kind: "folder" | DocumentKind; parent: string } | { type: "rename"; path: string };
@@ -16,10 +16,13 @@ interface Props {
   onRename(path: string): void;
   onDelete(node: TreeNode): void;
   onMove(path: string, folder: string): void;
+  /** Files from outside the app were dropped on a folder. */
+  onFiles(files: File[], folder: string): void;
   onName(name: string): Promise<void>;
   onCancelName(): void;
 }
 
+const ICONS: Record<DocumentKind, () => ReactNode> = { whiteboard: WhiteboardIcon, notebook: NotebookIcon, pdf: PdfIcon };
 const DRAG_TYPE = "application/x-foliodraw-path";
 const parentOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
 
@@ -105,18 +108,20 @@ export function Tree(props: Props) {
 
   const drop = (folder: string) => ({
     onDragOver: (event: DragEvent) => {
-      if (!event.dataTransfer.types.includes(DRAG_TYPE)) return;
+      if (!event.dataTransfer.types.some((type) => type === DRAG_TYPE || type === "Files")) return;
       event.preventDefault();
       event.stopPropagation();
       setDropFolder(folder);
     },
     onDrop: (event: DragEvent) => {
       const path = event.dataTransfer.getData(DRAG_TYPE);
+      const files = [...event.dataTransfer.files];
       setDropFolder(null);
-      if (!path) return;
+      if (!path && !files.length) return;
       event.preventDefault();
       event.stopPropagation();
-      props.onMove(path, folder);
+      if (path) props.onMove(path, folder);
+      else props.onFiles(files, folder);
     },
   });
 
@@ -140,6 +145,7 @@ export function Tree(props: Props) {
       {rows.map((row) => {
         const { node, level } = row;
         const isFolder = node.type === "folder";
+        const Icon = isFolder ? ChevronIcon : ICONS[node.kind] ?? WhiteboardIcon;
         if (editing?.type === "rename" && editing.path === node.path)
           return <NameField key={node.path} initial={node.name} level={level} onSave={props.onName} onCancel={props.onCancelName} />;
         return (
@@ -170,7 +176,7 @@ export function Tree(props: Props) {
                 props.onMenu(node, { x: event.clientX, y: event.clientY });
               }}
             >
-              <span className="tree-icon">{isFolder ? <ChevronIcon /> : node.kind === "notebook" ? <NotebookIcon /> : <WhiteboardIcon />}</span>
+              <span className="tree-icon"><Icon /></span>
               <bdi>{node.name}</bdi>
             </div>
             {newField(node.path, level + 1)}
