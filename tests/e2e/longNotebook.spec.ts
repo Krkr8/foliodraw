@@ -1,11 +1,10 @@
-import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { readFile, writeFile } from "node:fs/promises";
-import { hostname } from "node:os";
 import { join } from "node:path";
 import { Vault } from "../../src/main/vault/vault";
 import { createNotebook, launchApp, tempDir } from "./app";
 import { goTo, live, pagesOnDisk, STEP, stroke } from "./pages";
-import { sendPointer } from "./pointer";
+import { cleanUp, isMeasured, measureFrames, memoryOf, openingTime, scrollThrough, writeLines } from "./speed";
 
 /** Lines of handwriting: 20 short strokes in each line. */
 function strokes(count: number) {
@@ -37,65 +36,17 @@ async function longNotebook(count: number, strokesOnEach: number) {
   return { folder, ...(await launchApp({ userData })) };
 }
 
-/** Collects the time between frames until the function it returns is called. */
-async function measureFrames(page: Page) {
-  await page.evaluate(() => {
-    const times: number[] = ((window as any).__times = []);
-    let last = performance.now();
-    const tick = (now: number) => {
-      times.push(now - last);
-      last = now;
-      if ((window as any).__times === times) requestAnimationFrame(tick);
-    };
-    requestAnimationFrame(tick);
-  });
-  return async (what: string) => {
-    const times = await page.evaluate(() => {
-      const times = (window as any).__times as number[];
-      (window as any).__times = null;
-      return times.slice(1);
-    });
-    times.sort((a, b) => a - b);
-    const at = (part: number) => times[Math.floor(times.length * part)]!;
-    console.log(`${what}: median frame ${at(0.5).toFixed(1)} ms, slowest twentieth from ${at(0.95).toFixed(1)} ms, slowest ${times.at(-1)!.toFixed(1)} ms, ${times.length} frames`);
-    return at(0.5);
-  };
-}
-
-/** Of all the app's processes, in megabytes. Memory they share counts once. */
-async function memoryOf(app: ElectronApplication) {
-  const pids = await app.evaluate(({ app }) => app.getAppMetrics().map(({ pid }) => pid));
-  const each = await Promise.all(pids.map(async (pid) => Number(/^Pss:\s+(\d+)/m.exec(await readFile(`/proc/${pid}/smaps_rollup`, "utf8").catch(() => ""))?.[1] ?? 0) / 1024));
-  return each.reduce((sum, megabytes) => sum + megabytes, 0);
-}
-
 test("a notebook with 300 full pages opens quickly and stays smooth", { tag: "@speed" }, async () => {
-  test.skip(process.platform !== "linux" || hostname() !== "Potato", "measured on the maintainer's laptop only");
+  test.skip(!isMeasured, "measured on the maintainer's laptop only");
   test.setTimeout(90_000);
   const { app, page, close } = await longNotebook(300, 500);
 
-  const opening = await page.evaluate(async (strokes) => {
-    const button = [...document.querySelectorAll<HTMLElement>("nav button, nav [role=treeitem]")].find((element) => element.textContent?.trim() === "Long")!;
-    const start = performance.now();
-    button.click();
-    const { isReady } = { isReady: () => document.querySelector("[data-page='1 / 300']") && window.__excalidraw.getSceneElements().length >= strokes };
-    while (!isReady()) await new Promise((done) => requestAnimationFrame(done));
-    await new Promise((done) => requestAnimationFrame(() => setTimeout(done)));
-    return performance.now() - start;
-  }, 500);
+  const opening = await openingTime(page, "Long", 300, 500);
   console.log(`opening: ${opening.toFixed(0)} ms`);
 
   await page.waitForTimeout(500);
   let stop = await measureFrames(page);
-  await page.evaluate(async () => {
-    const api = window.__excalidraw;
-    const start = performance.now();
-    const from = api.getAppState().scrollY;
-    // Fast, but one can still see the pages go by: five pages in a second.
-    for (let now = start; now < start + 8000; now = await new Promise<number>(requestAnimationFrame)) {
-      api.updateScene({ appState: { scrollY: from - ((now - start) / 1000) * 5 * 1147 } });
-    }
-  });
+  await scrollThrough(page, 40);
   const scrolling = await stop("scrolling through 40 pages");
 
   await page.getByRole("toolbar", { name: "Pages" }).getByRole("textbox").fill("150");
@@ -105,18 +56,12 @@ test("a notebook with 300 full pages opens quickly and stays smooth", { tag: "@s
   const before = await page.evaluate(() => window.__excalidraw.getSceneElements().length);
   await page.evaluate(() => window.__excalidraw.setActiveTool({ type: "freedraw" }));
   stop = await measureFrames(page);
-  for (let line = 0; line < 4; line++) {
-    await sendPointer(page, "down", { x: 500, y: 200 + line * 60 });
-    for (let i = 0; i < 80; i++) await sendPointer(page, "move", { x: 500 + i * 5, y: 200 + line * 60 + Math.sin(i / 3) * 20 });
-    await sendPointer(page, "up", { x: 900, y: 200 + line * 60 });
-  }
+  await writeLines(page);
   const drawing = await stop("drawing on page 150");
   expect(await page.evaluate(() => window.__excalidraw.getSceneElements().length)).toBe(before + 4);
 
   const peak = await memoryOf(app);
-  // The browser engine does this by itself when nothing happened for about 20 seconds.
-  await (await page.context().newCDPSession(page)).send("HeapProfiler.collectGarbage");
-  await page.waitForTimeout(1000);
+  await cleanUp(page);
   const memory = await memoryOf(app);
   console.log(`memory: ${peak.toFixed(0)} MB while working, ${memory.toFixed(0)} MB after cleaning up`);
 
