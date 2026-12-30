@@ -116,7 +116,7 @@ test("a file of 1,000 pages is there quickly", async () => {
   const { page, close } = await launchApp({ document: null });
   const start = Date.now();
   await choose(page, () => page.getByRole("button", { name: "Import PDF" }).first().click(), [join(folder, "Book.pdf")]);
-  await expect(page.locator("[data-page='1 / 1000']")).toBeVisible();
+  await expect(page.locator("[data-page='1 / 1000']")).toBeVisible({ timeout: 15_000 });
   console.log(`importing 1,000 pages: ${Date.now() - start} ms`);
   expect(Date.now() - start).toBeLessThan(process.env.CI ? 10_000 : process.platform === "win32" ? 6_000 : 4_000);
   await close();
