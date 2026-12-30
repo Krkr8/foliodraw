@@ -1,5 +1,13 @@
-import { BrowserWindow, session, type Session } from "electron";
-import type { PrintPage } from "../shared/bridge";
+import { app, BrowserWindow, session, type Session } from "electron";
+import { randomUUID } from "node:crypto";
+import { rmSync } from "node:fs";
+import { mkdir, rm, stat } from "node:fs/promises";
+import { join } from "node:path";
+import type { FinishedPdf, PrintPage } from "../shared/bridge";
+import type { Assembly } from "./assemblePdf";
+import createWorker from "./assembleWorker?nodeWorker";
+import { copyAtomic } from "./vault/atomicWrite";
+import { checkId } from "./vault/ids";
 
 const ORIGIN = "app://print";
 const TIME_LIMIT_MS = 120_000;
@@ -62,15 +70,34 @@ export async function printPdf(pages: readonly PrintPage[]): Promise<Uint8Array>
   }
 }
 
-/** One PDF from everything that was printed for it. */
-export async function finishPdf(parts: readonly Uint8Array[], title: string): Promise<Uint8Array> {
-  const { PDFDocument } = await import("@cantoo/pdf-lib");
-  const whole = await PDFDocument.create();
-  whole.setTitle(title);
-  whole.setCreator("FolioDraw");
-  for (const part of parts) {
-    const read = await PDFDocument.load(part);
-    for (const page of await whole.copyPages(read, read.getPageIndices())) whole.addPage(page);
+const waiting = () => join(app.getPath("temp"), `foliodraw-export-${process.pid}`);
+const placeOf = (id: string) => join(waiting(), `${checkId(id)}.pdf`);
+
+/** One PDF from everything that was printed for it. It's put together in a thread of its own, since a large one takes seconds. */
+export async function finishPdf(assembly: Assembly): Promise<FinishedPdf> {
+  // An older one that nobody saved.
+  removeFinished();
+  await mkdir(waiting(), { recursive: true, mode: 0o700 });
+  const id = randomUUID();
+  const worker = createWorker({ workerData: { assembly, to: placeOf(id) } });
+  await new Promise<void>((done, fail) => {
+    worker.once("message", (problem: string | null) => (problem === null ? done() : fail(new Error(problem))));
+    worker.once("error", fail);
+    worker.once("exit", () => fail(new Error("The PDF couldn't be made")));
+  }).finally(() => void worker.terminate());
+  return { id, size: (await stat(placeOf(id))).size };
+}
+
+/** Saves a finished PDF, or throws it away without `to`. */
+export async function takeFinished({ id }: FinishedPdf, to: string | null): Promise<void> {
+  if (to !== null) await copyAtomic(placeOf(id), to);
+  await rm(placeOf(id), { force: true });
+}
+
+export function removeFinished() {
+  try {
+    rmSync(waiting(), { recursive: true, force: true });
+  } catch {
+    // The system clears this folder, too.
   }
-  return whole.save();
 }

@@ -1,8 +1,9 @@
 import { app, BrowserWindow, dialog, ipcMain } from "electron";
 import { basename, dirname, extname, join } from "node:path";
+import type { FinalPdfPage, FinishedPdf } from "../shared/bridge";
 import { DEFAULT_SETTINGS, type Settings } from "../shared/settings";
 import type { LibraryStore } from "./library";
-import { finishPdf, printPdf } from "./pdf";
+import { finishPdf, printPdf, takeFinished } from "./pdf";
 import type { SettingsStore, StoredSettings } from "./settings";
 import type { Updater } from "./update/updater";
 import { writeAtomic } from "./vault/atomicWrite";
@@ -25,21 +26,28 @@ export function registerIpc({ settings, library, updater, vaults }: { settings: 
   handle("version", () => app.getVersion());
 
   let exportFolder = app.getPath("documents");
-  handle("saveAs", async (name: string, bytes: Uint8Array) => {
+  handle("saveAs", async (name: string, content: Uint8Array | FinishedPdf) => {
     const window = BrowserWindow.getAllWindows()[0]!;
     const extension = extname(name).slice(1);
     const { canceled, filePath } = await dialog.showSaveDialog(window, {
       defaultPath: join(exportFolder, basename(name)),
       filters: [{ name: extension.toUpperCase(), extensions: [extension] }],
     });
-    if (canceled || !filePath) return false;
-    await writeAtomic(filePath, bytes);
-    exportFolder = dirname(filePath);
+    const to = canceled || !filePath ? null : filePath;
+    if (!(content instanceof Uint8Array)) await takeFinished(content, to);
+    else if (to) await writeAtomic(to, content);
+    if (!to) return false;
+    exportFolder = dirname(to);
     return true;
   });
 
   handle("pdf:print", printPdf);
-  handle("pdf:finish", finishPdf);
+  handle("pdf:finish", async (parts: Uint8Array[], title: string, over?: { docPath: string; pages: FinalPdfPage[] }) => {
+    if (!over) return finishPdf({ parts, title });
+    const files = [...new Set(over.pages.flatMap(({ pdf }) => (pdf ? [pdf.file] : [])))];
+    const paths = new Map(await Promise.all(files.map(async (file) => [file, await vaults.current.assetPath(over.docPath, file)] as const)));
+    return finishPdf({ parts, title, pages: over.pages.map(({ pdf, printed }) => ({ printed, ...(pdf && { original: { path: paths.get(pdf.file)!, page: pdf.page, of: pdf.of } }) })) });
+  });
 
   handle("library:get", () => library.get());
   handle("library:set", (items: unknown[]) => library.set(items));

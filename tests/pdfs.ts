@@ -10,7 +10,7 @@ export interface TestPage {
 }
 
 /** A PDF for tests. Each page says its number at the top left of what's printed. */
-export async function makePdf(pages: TestPage[], { password }: { password?: string } = {}): Promise<Uint8Array> {
+export async function makePdf(pages: TestPage[], { password, damaged }: { password?: string; damaged?: boolean } = {}): Promise<Uint8Array> {
   const pdf = await PDFDocument.create();
   for (const [i, { size, turned, crop, text = `Page ${i + 1}` }] of pages.entries()) {
     const [width, height] = size ?? [595, 842];
@@ -21,7 +21,10 @@ export async function makePdf(pages: TestPage[], { password }: { password?: stri
     if (crop) page.setCropBox(...crop);
   }
   if (password) await pdf.encrypt({ userPassword: password, ownerPassword: password });
-  return pdf.save();
+  if (!damaged) return pdf.save();
+  // The first page doesn't say that it is one. PDF readers show it, and pdf-lib leaves it out.
+  const file = Buffer.from(await pdf.save({ useObjectStreams: false })).toString("latin1");
+  return new Uint8Array(Buffer.from(file.replace(/\/Type \/Page\b(?!s)/, "/Typo /Page"), "latin1"));
 }
 
 /** Japanese text in a font that isn't in the file, as many Asian PDFs have it. */

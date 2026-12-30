@@ -1,6 +1,7 @@
 import { exportToBlob, exportToCanvas, exportToSvg, restoreElements, serializeAsJSON } from "@excalidraw/excalidraw";
 import type { ExcalidrawElement, NonDeleted } from "@excalidraw/excalidraw/element/types";
 import type { BinaryFiles, ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
+import type { FinishedPdf } from "../../shared/bridge";
 import type { PageSize } from "../../shared/types";
 import { arabicFontRules } from "./arabicFont";
 
@@ -17,9 +18,13 @@ export interface ExportOptions {
 export interface Exported {
   /** For the file. */
   name: string;
-  bytes: Uint8Array;
+  content: Uint8Array | FinishedPdf;
   /** Numbers of pages that couldn't be read and are empty. */
   unread?: number[];
+  /** Numbers of pages of a PDF without what was written on them, because that couldn't be read. */
+  unwritten?: number[];
+  /** The original PDF's pages had to become pictures. */
+  asPictures?: boolean;
   /** Numbers of pages that have something beside their paper, where the export doesn't reach. */
   beside?: number[];
 }
@@ -27,7 +32,7 @@ export interface Exported {
 /** What the export window offers for a document. */
 export interface ExportSource {
   /** For a notebook, whose pictures and Excalidraw files hold the page in view. */
-  pages?: { inView: number; count: number };
+  pages?: { inView: number; count: number; fromPdf: boolean };
   isEmpty: boolean;
   hasSelection: boolean;
   make(format: ExportFormat, options: ExportOptions, onPage: (number: number) => void, signal: AbortSignal): Promise<Exported>;
@@ -64,7 +69,7 @@ function shapesToExport(api: ExcalidrawImperativeAPI, onlySelected: boolean): re
 export const whiteboardSource = (api: ExcalidrawImperativeAPI, name: string): ExportSource => ({
   isEmpty: shapesToExport(api, false).length === 0,
   hasSelection: shapesToExport(api, true).length > 0,
-  make: async (format, options) => ({ name: `${name}.${format}`, bytes: await makeWhiteboard(api, name, format, options) }),
+  make: async (format, options) => ({ name: `${name}.${format}`, content: await makeWhiteboard(api, name, format, options) }),
 });
 
 const SVG = "http://www.w3.org/2000/svg";
@@ -82,7 +87,7 @@ function repaired(svg: SVGSVGElement): SVGSVGElement {
   return svg;
 }
 
-async function makeWhiteboard(api: ExcalidrawImperativeAPI, name: string, format: ExportFormat, { background, onlySelected }: ExportOptions): Promise<Uint8Array> {
+async function makeWhiteboard(api: ExcalidrawImperativeAPI, name: string, format: ExportFormat, { background, onlySelected }: ExportOptions): Promise<Uint8Array | FinishedPdf> {
   const elements = shapesToExport(api, onlySelected);
   const files = api.getFiles();
   const appState = { ...api.getAppState(), exportBackground: background, exportWithDarkMode: false, exportEmbedScene: false };

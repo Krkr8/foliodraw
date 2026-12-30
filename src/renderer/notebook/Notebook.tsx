@@ -389,7 +389,7 @@ export function Notebook({ path, opened, onNotice }: Props) {
       }
       exportSource={() => {
         board.current!.store.sync();
-        return notebookSource(now.current);
+        return notebookSource({ ...now.current, pdfs });
       }}
       page={() => board.current?.store.session(now.current.page)}
       noteArea={() => board.current?.store.slots.find(({ id }) => id === now.current.page) ?? null}

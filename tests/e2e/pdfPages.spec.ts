@@ -1,72 +1,11 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { readdir, rename } from "node:fs/promises";
 import { join } from "node:path";
-import { makeJapanesePdf, makePdf, type TestPage } from "../pdfs";
+import { makeJapanesePdf, type TestPage } from "../pdfs";
 import { launchApp, tempDir } from "./app";
+import { A4, at, linesUp, look, pdf, redSquare, UNITS } from "./pdfLook";
 import { live, pagesOnDisk, stroke } from "./pages";
 
-const UNITS = 96 / 72;
-const A4 = { width: 595 * UNITS, height: 842 * UNITS };
-const pdf = async (pages: TestPage[], sizes = pages.map(() => A4)) => ({ bytes: await makePdf(pages), sizes });
-
-interface Box {
-  left: number;
-  top: number;
-  right: number;
-  bottom: number;
-}
-
-/** Where the red square of the page at this place on the canvas is, in device pixels, or null if it can't be seen. */
-const redSquare = (page: Page, number = 1) =>
-  page.evaluate((number): Box | null => {
-    const paper = document.querySelector<HTMLCanvasElement>("canvas.paper")!;
-    const { scrollY, zoom } = window.__excalidraw.getAppState();
-    const slot = (window as any).__slots()[number - 1];
-    const unit = zoom.value * devicePixelRatio;
-    const from = Math.max(0, Math.round((slot.y + scrollY) * unit));
-    const to = Math.min(paper.height, Math.round((slot.y + slot.height + scrollY) * unit));
-    if (to <= from) return null;
-    const { data } = paper.getContext("2d")!.getImageData(0, from, paper.width, to - from);
-    const box = { left: Infinity, top: Infinity, right: -1, bottom: -1 };
-    for (let i = 0; i < data.length; i += 4) {
-      if (data[i]! < 200 || data[i + 1]! > 60) continue;
-      const [x, y] = [(i / 4) % paper.width, Math.floor(i / 4 / paper.width) + from];
-      box.left = Math.min(box.left, x);
-      box.right = Math.max(box.right, x + 1);
-      box.top = Math.min(box.top, y);
-      box.bottom = Math.max(box.bottom, y + 1);
-    }
-    return box.right < 0 ? null : box;
-  }, number);
-
-/** Where the canvas puts a place on a page, in device pixels. */
-const at = (page: Page, number: number, x: number, y: number) =>
-  page.evaluate(
-    ([number, x, y]) => {
-      const { scrollX, scrollY, zoom } = window.__excalidraw.getAppState();
-      const slot = (window as any).__slots()[number! - 1];
-      const unit = zoom.value * devicePixelRatio;
-      return { x: (slot.x + x! + scrollX) * unit, y: (slot.y + y! + scrollY) * unit };
-    },
-    [number, x, y],
-  );
-
-const look = (page: Page, appState: object) => page.evaluate((appState) => window.__excalidraw.updateScene({ appState: appState as never }), appState);
-
-/** Waits until the square's edges are where the canvas puts them, as sharp as the screen. */
-async function linesUp(page: Page, number: number, square: { x: number; y: number; size: number }) {
-  const from = await at(page, number, square.x * UNITS, square.y * UNITS);
-  const to = await at(page, number, (square.x + square.size) * UNITS, (square.y + square.size) * UNITS);
-  // The window may show only a part of it.
-  const size = await page.evaluate(() => (({ width, height }) => ({ width, height }))(document.querySelector<HTMLCanvasElement>("canvas.paper")!));
-  const inside = (value: number, end: number) => Math.min(end, Math.max(0, value));
-  const expected = { left: inside(from.x, size.width), top: inside(from.y, size.height), right: inside(to.x, size.width), bottom: inside(to.y, size.height) };
-  await expect(async () => {
-    const box = await redSquare(page, number);
-    expect(box).not.toBeNull();
-    for (const side of ["left", "top", "right", "bottom"] as const) expect(Math.abs(box![side] - expected[side]), side).toBeLessThanOrEqual(1.5);
-  }).toPass({ timeout: 6000 });
-}
 /** On a page nobody turned, in points from the top left. */
 const SQUARE = { x: 50, y: 100, size: 100 };
 
