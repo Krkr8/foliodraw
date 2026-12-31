@@ -23,6 +23,7 @@ const sourceOf = async (file: File) => webUtils.getPathForFile(file) || new Uint
 
 const bridge: FolioBridge = {
   isTest: process.env.FOLIODRAW_TEST === "1",
+  device: Number(process.argv.find((argument) => argument.startsWith("--device="))?.slice("--device=".length)),
   version: ask("version"),
   onBeforeClose: (save, finish) =>
     listen<void>("window:before-close")(async () => {

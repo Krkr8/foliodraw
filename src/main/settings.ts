@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { closeSync, copyFileSync, fsyncSync, openSync, readFileSync, renameSync, writeSync } from "node:fs";
 import { DEFAULT_SETTINGS, type Settings } from "../shared/settings";
 
@@ -44,3 +44,6 @@ export class SettingsStore {
     return this.settings;
   }
 }
+
+/** A device's id as a number from 1 to 2^31, which takes less space in files. */
+export const deviceNumber = (deviceId: string) => (createHash("sha256").update(deviceId).digest().readUInt32BE() >>> 1) + 1;

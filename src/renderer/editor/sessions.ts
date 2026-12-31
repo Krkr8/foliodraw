@@ -1,7 +1,9 @@
-import { hashElementsVersion, reconcileElements, restoreElements } from "@excalidraw/excalidraw";
+import { hashElementsVersion, restoreElements } from "@excalidraw/excalidraw";
 import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
-import type { AppState, BinaryFiles } from "@excalidraw/excalidraw/types";
+import type { BinaryFiles } from "@excalidraw/excalidraw/types";
 import { keepDeleted } from "../../shared/keepDeleted";
+import { updateMarks } from "../../shared/marks";
+import { mergePages } from "../../shared/mergePages";
 import { inOrder } from "../../shared/orderKeys";
 import { restoreVersion } from "../../shared/restoreVersion";
 import { mergeHeads } from "../../shared/stamped";
@@ -18,13 +20,33 @@ import { createSaver, type SaveState } from "./saver";
  * until its last change is saved.
  */
 
-type Remote = Parameters<typeof reconcileElements>[1];
-
 /** Fills in what a file from another version or program leaves out. */
 export const read = (elements: readonly ExcalidrawElement[]) => withFullEnds(restoreElements(inOrder(elements), null));
 
+/** A shape as it was in a file, the way it looks on the canvas. */
+const asShown = (shape: ExcalidrawElement) => read([shape])[0] ?? shape;
+
 /** Changes when any shape or the background changes. */
 const fingerprint = (elements: readonly ExcalidrawElement[], background: string) => `${hashElementsVersion(elements)} ${elements.length} ${background}`;
+
+/** True if two versions of a page would be the same file, apart from what reading it fills in. */
+const isSamePage = (a: PageFile, b: PageFile) => {
+  const gist = ({ elements, appState, marks, folio }: PageFile) =>
+    JSON.stringify([elements.map(({ id, version, versionNonce, index }) => [id, version, versionNonce, index]), appState.viewBackgroundColor, marks, folio.edits]);
+  return gist(a) === gist(b);
+};
+
+/** Programs that don't know FolioDraw's notes change the background without one. */
+const withColorNoted = (page: PageFile, before: PageFile): PageFile => {
+  const isUnnoted = page.appState.viewBackgroundColor !== before.appState.viewBackgroundColor && JSON.stringify(page.marks?.background) === JSON.stringify(before.marks?.background);
+  return isUnnoted ? { ...page, marks: { ...page.marks, background: [(before.marks?.background?.[0] ?? 0) + 1, 0] } } : page;
+};
+
+/** The page with other versions of some of its shapes. */
+const instead = (page: PageFile, shapes: readonly ExcalidrawElement[]): PageFile => {
+  const others = new Map(shapes.map((shape) => [shape.id, shape]));
+  return { ...page, elements: page.elements.map((element) => others.get(element.id) ?? element) };
+};
 
 const visibleIds = (elements: readonly ExcalidrawElement[]) => new Set(elements.flatMap((element) => (element.isDeleted ? [] : [element.id])));
 
@@ -37,7 +59,7 @@ function isBigLoss(before: readonly ExcalidrawElement[], now: readonly Excalidra
   return lost >= 20 || (lost >= 2 && lost * 2 >= had.size);
 }
 
-const { vault } = window.folio;
+const { vault, device } = window.folio;
 /** By page id. */
 const sessions = new Map<string, Session>();
 const listeners = new Set<() => void>();
@@ -64,8 +86,10 @@ export class Session {
   private canvas: Canvas | null = null;
   /** What the canvas last showed, to tell real changes from others. */
   private seen = "";
-  /** The background on disk, to notice when another program changed it. */
-  private savedBackground: string;
+  /** The page when it was last noted what changed. */
+  private noted: PageFile;
+  /** The page as it's on disk, as far as we know. */
+  private saved: PageFile;
   /** Earlier states that go into the history with the next save. */
   private readonly toKeep: PageFile[] = [];
   private closed = false;
@@ -87,7 +111,7 @@ export class Session {
     private rev: string,
   ) {
     this.page = page;
-    this.savedBackground = page.appState.viewBackgroundColor;
+    this.noted = this.saved = page;
   }
 
   get name(): string {
@@ -134,6 +158,11 @@ export class Session {
       sessions.delete(this.id);
       announce();
     }
+  }
+
+  /** Notes for sync what changed since the last time. */
+  private note() {
+    this.noted = this.page = updateMarks(this.noted, this.page, device, asShown);
   }
 
   /** The canvas changed, or only its selection or view did. */
@@ -204,12 +233,13 @@ export class Session {
     // Images first, so a page never refers to one that isn't there.
     await this.images.save(this.path);
     for (let tries = 0; tries < 5; tries++) {
+      this.note();
       const page = this.page;
       const result = await vault.writePage(this.path, page, this.rev);
       if (this.closed) return;
       this.rev = result.rev;
       if (!("conflict" in result)) {
-        this.savedBackground = page.appState.viewBackgroundColor;
+        this.saved = page;
         return;
       }
       await this.combine(result.conflict);
@@ -228,28 +258,35 @@ export class Session {
     if (rev === this.rev) return;
     this.rev = rev;
     await this.combine(page);
-    if (fingerprint(this.page.elements, this.page.appState.viewBackgroundColor) !== fingerprint(page.elements, page.appState.viewBackgroundColor)) this.saver.changed(this.page);
+    if (!isSamePage(this.page, page)) this.saver.changed(this.page);
   }
 
-  private async combine(remote: PageFile): Promise<void> {
-    const files = this.canvas ? await this.images.load(this.path, remote.elements, this.canvas.files()) : [];
+  /** Puts what another device or program wrote together with what's here. */
+  private async combine(page: PageFile): Promise<void> {
+    const files = this.canvas ? await this.images.load(this.path, page.elements, this.canvas.files()) : [];
+    const remote = withColorNoted({ ...page, elements: read(page.elements) }, this.saved);
     // Read the canvas only now: it may have changed while the images were loading.
     const { canvas } = this;
-    const local = canvas ? keepDeleted(this.page.elements, canvas.elements()) : this.page.elements;
-    const both = reconcileElements(
-      local as Parameters<typeof reconcileElements>[0],
-      read(remote.elements) as unknown as Remote,
-      canvas?.state() ?? ({} as AppState),
-    );
-    const elements = canvas?.adopt(both) ?? both;
-    const theirs = remote.appState.viewBackgroundColor;
-    const viewBackgroundColor = theirs === this.savedBackground ? (canvas?.background() ?? this.page.appState.viewBackgroundColor) : theirs;
-    this.savedBackground = theirs;
-    this.page = { ...this.page, folio: mergeHeads(this.page.folio, remote.folio), elements: keepDeleted(both, elements), appState: { viewBackgroundColor } };
-    if (!canvas) return;
-    canvas.addFiles(files);
-    this.seen = fingerprint(elements, viewBackgroundColor);
-    canvas.show(elements, viewBackgroundColor, false);
+    if (canvas) this.page = { ...this.page, elements: keepDeleted(this.page.elements, canvas.elements()), appState: { viewBackgroundColor: canvas.background() } };
+    this.note();
+    const before = this.page;
+    const { page: merged, lost } = mergePages(before, remote, this.saved);
+    this.saved = remote;
+    this.noted = this.page = merged;
+    if (canvas) {
+      // Something in use right now stays as it is, and counts as the newest change.
+      const { editingTextElement, resizingElement, newElement } = canvas.state();
+      const inUse = new Set([editingTextElement?.id, resizingElement?.id, newElement?.id]);
+      const here = new Map(before.elements.filter(({ id }) => inUse.has(id)).map((element) => [element.id, element]));
+      const both = here.size ? merged.elements.map((element) => here.get(element.id) ?? element) : merged.elements;
+      const elements = canvas.adopt(both);
+      const { viewBackgroundColor } = merged.appState;
+      this.page = { ...merged, elements: keepDeleted(both, elements) };
+      canvas.addFiles(files);
+      this.seen = fingerprint(elements, viewBackgroundColor);
+      canvas.show(elements, viewBackgroundColor, false);
+    }
+    if (lost.length) await vault.keepVersion(instead(merged, lost)).catch(() => {}); // a safety net, not worth failing for
   }
 
   /** Brings an earlier version back. What's here now goes into the history first, so this can be undone there too. */

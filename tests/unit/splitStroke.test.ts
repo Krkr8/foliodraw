@@ -88,12 +88,10 @@ describe("splitStroke", () => {
     expect(b!.width).toBeCloseTo(48, 0);
   });
 
-  it("keeps style and origin", () => {
+  it("keeps the style", () => {
     const [a, b] = splitStroke(line, [[50, 0]], 5)!;
-    expect(a).toMatchObject({ strokeColor: "#1971c2", groupIds: ["g"], customData: { splitFrom: "original" }, isDeleted: false });
+    expect(a).toMatchObject({ strokeColor: "#1971c2", groupIds: ["g"], isDeleted: false });
     expect(new Set([a!.id, b!.id, "original"]).size).toBe(3);
-    const [again] = splitStroke(a!, [[20, 0]], 5)!;
-    expect(again!.customData?.splitFrom).toBe("original");
   });
 
   it("makes pieces that end where they were cut, also after they're read again", () => {

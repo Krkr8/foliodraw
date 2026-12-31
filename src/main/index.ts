@@ -6,7 +6,7 @@ import { guardClose } from "./closeGuard";
 import { registerIpc } from "./ipc";
 import { LibraryStore } from "./library";
 import { removeFinished, stopPrinting } from "./pdf";
-import { SettingsStore } from "./settings";
+import { deviceNumber, SettingsStore } from "./settings";
 import { Updater } from "./update/updater";
 import { VaultHolder } from "./vault/holder";
 import { loadWindowState, saveWindowState } from "./windowState";
@@ -27,7 +27,7 @@ app.on("session-created", (session) => session.setSpellCheckerLanguages([]));
 
 let window: BrowserWindow | null = null;
 
-function createWindow(finish: () => Promise<void>, onKeptOpen: () => void) {
+function createWindow(device: number, finish: () => Promise<void>, onKeptOpen: () => void) {
   const stateFile = join(app.getPath("userData"), "window.json");
   const { bounds, maximized } = loadWindowState(stateFile);
   window = new BrowserWindow({
@@ -39,6 +39,7 @@ function createWindow(finish: () => Promise<void>, onKeptOpen: () => void) {
     show: false,
     webPreferences: {
       preload: join(import.meta.dirname, "../preload/index.cjs"),
+      additionalArguments: [`--device=${device}`],
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
@@ -89,6 +90,7 @@ if (!app.requestSingleInstanceLock()) {
     const library = new LibraryStore(join(app.getPath("userData"), "library.json"));
     registerIpc({ settings, library, updater, vaults });
     createWindow(
+      deviceNumber(settings.get().deviceId),
       () => vaults.idle(),
       () => updater.keptOpen(),
     );

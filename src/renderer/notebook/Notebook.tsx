@@ -258,6 +258,7 @@ export function Notebook({ path, opened, onNotice }: Props) {
         setDone(null);
         void change(async () => {
           const changes: PageChange[] = [];
+          await board.current?.store.flush();
           for (const id of ids) changes.push(await vault.changePage(now.current.path, id, { deleted: true }));
           return changes;
         });
@@ -273,7 +274,11 @@ export function Notebook({ path, opened, onNotice }: Props) {
   };
   const remove = async (pageId: string) => {
     const number = numberOf(pageId);
-    const [gone] = await change(async () => [await vault.changePage(now.current.path, pageId, { deleted: true })]);
+    const [gone] = await change(async () => {
+      // What was just written on it has to be there first, or it would look like someone wrote it later, and the page would stay.
+      await board.current?.store.flush();
+      return [await vault.changePage(now.current.path, pageId, { deleted: true })];
+    });
     if (gone) setDone({ label: "Deleted", text: `Page ${number} was deleted.`, undo: () => void bringBack(pageId) });
   };
   const bringBack = async (pageId: string) => {
