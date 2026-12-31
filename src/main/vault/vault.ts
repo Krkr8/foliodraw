@@ -7,7 +7,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { generateNKeysBetween } from "fractional-indexing";
 import { DamagedPage, parsePage } from "../../shared/checkPage";
 import { joinCounts } from "../../shared/marks";
-import { mergeHeads } from "../../shared/stamped";
+import { mergeHeads, mergeNotebook } from "../../shared/stamped";
 import { A4 } from "../../shared/strip";
 import type {
   Asset,
@@ -57,7 +57,7 @@ const IMAGE_ENDINGS: Record<string, string> = {
 /** Marks damaged pages that were put aside. */
 const DAMAGED = ".damaged-";
 /** Documents that are being made. */
-const UNFINISHED = ".new-";
+export const UNFINISHED = ".new-";
 const LEFTOVER_AFTER_MS = 24 * 60 * 60 * 1000;
 /** On Windows these could lead out of the vault; on Linux they're ordinary letters. */
 const NOT_IN_PATHS = process.platform === "win32" ? /[\\:]/ : /\0/;
@@ -170,6 +170,41 @@ export class Vault {
   private async pathsOf(docId: string): Promise<string[]> {
     const find = (nodes: TreeNode[]): string[] => nodes.flatMap((node) => (node.type === "folder" ? find(node.children) : node.id === docId ? [node.path] : []));
     return docId ? find(await this.tree()) : [];
+  }
+
+  /**
+   * For sync: the paths of all documents by id, and of what can't be read. As
+   * long as there's any of that, a document that isn't there may still be.
+   */
+  async documents(): Promise<{ paths: Map<string, string[]>; unreadable: string[] }> {
+    const paths = new Map<string, string[]>();
+    const unreadable: string[] = [];
+    const look = async (folder: string): Promise<void> => {
+      const entries = await readdir(this.locateFolder(folder), { withFileTypes: true }).catch((error) => {
+        // Renamed or deleted since its own folder was read.
+        if (error.code === "ENOENT" && folder) return [];
+        if (!folder) throw error;
+        return (unreadable.push(folder), []);
+      });
+      await Promise.all(
+        entries.map(async (entry) => {
+          if (!entry.isDirectory() || entry.name.startsWith(".")) return;
+          const path = inside(folder, entry.name);
+          if (!isDocument(path)) return look(path);
+          try {
+            const { id } = await this.readDocument(path);
+            if (!isId(id)) unreadable.push(path);
+            else paths.set(id, [...(paths.get(id) ?? []), path].sort());
+          } catch (error) {
+            // Without pages, it's a folder that only has a document's name.
+            const isIt = (error as NodeJS.ErrnoException).code !== "ENOENT" || (await stat(join(this.locate(path), "pages")).then(() => true, () => false));
+            if (isIt) unreadable.push(path);
+          }
+        }),
+      );
+    };
+    await look("");
+    return { paths, unreadable };
   }
 
   /** Where the document with this id is now, whatever its name. */
@@ -528,6 +563,17 @@ export class Vault {
     });
   }
 
+  /** For sync: takes over what's newer in another device's notebook. */
+  takeNotebook(docPath: string, theirs: NonNullable<DocumentFile["notebook"]>): Promise<NonNullable<DocumentFile["notebook"]>> {
+    return this.inTurn(docPath, async () => {
+      const document = await this.readDocument(docPath);
+      if (!document.notebook) throw new Error("That isn't a notebook");
+      const notebook = mergeNotebook(document.notebook, theirs);
+      if (JSON.stringify(notebook) !== JSON.stringify(document.notebook)) await writeAtomic(join(this.locate(docPath), "document.json"), JSON.stringify({ ...document, notebook }));
+      return notebook;
+    });
+  }
+
   /** Changes what applies to the whole notebook. */
   changeNotebook(docPath: string, changes: { side?: Side; paper?: PaperStyle; size?: PageSize }): Promise<DocumentFile> {
     return this.inTurn(docPath, async () => {
@@ -711,6 +757,39 @@ export class Vault {
     await renameWithRetry(from, to);
   }
 
+  /** Where a document is in the vault's trash, for `takeBack`; the one deleted last, if there are several. */
+  async inTrash(docId: string): Promise<string | null> {
+    const trash = join(this.root, OWN_FOLDER, "trash");
+    const look = async (folder: string): Promise<string | null> => {
+      for (const entry of (await readdir(folder, { withFileTypes: true }).catch(() => [])).sort((a, b) => (a.name > b.name ? -1 : 1))) {
+        if (!entry.isDirectory()) continue;
+        const path = join(folder, entry.name);
+        const isIt = async () => JSON.parse(await readFile(join(path, "document.json"), "utf8")).id === docId;
+        const found = isDocument(entry.name) ? (await isIt().catch(() => false)) && path : await look(path);
+        if (found) return found;
+      }
+      return null;
+    };
+    return look(trash);
+  }
+
+  /** For sync: puts a document from outside the vault's folders at a place, or next to it with a number if that's taken. */
+  async putIn(from: string, folder: string, name: string): Promise<string> {
+    await mkdir(this.locateFolder(folder), { recursive: true });
+    const path = await this.freeFor(folder, name);
+    await renameWithRetry(from, this.locate(path));
+    return path;
+  }
+
+  /** Whether something in its folder has this name, as Windows sees it. */
+  async isTaken(path: string): Promise<boolean> {
+    const names = await readdir(this.locateFolder(parentOf(path))).catch((error) => {
+      if (error.code === "ENOENT") return [];
+      throw error;
+    });
+    return names.some((name) => nameKey(name) === nameKey(basename(path)));
+  }
+
   private asideName(file: string): string {
     return file.replace(/\.json$/, `${DAMAGED}${this.now()}.json`);
   }
@@ -740,7 +819,7 @@ export class Vault {
   }
 
   /** The real place of a path, which must be inside the vault and not hidden. */
-  private locate(path: string): string {
+  locate(path: string): string {
     const parts = path.split("/");
     if (parts.some((part) => !part || part.startsWith(".") || NOT_IN_PATHS.test(part))) throw new Error("That isn't in the vault");
     return join(this.root, ...parts);

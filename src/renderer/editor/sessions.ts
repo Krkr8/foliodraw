@@ -3,7 +3,7 @@ import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import type { BinaryFiles } from "@excalidraw/excalidraw/types";
 import { keepDeleted } from "../../shared/keepDeleted";
 import { updateMarks } from "../../shared/marks";
-import { mergePages } from "../../shared/mergePages";
+import { mergePages, withLost } from "../../shared/mergePages";
 import { inOrder } from "../../shared/orderKeys";
 import { restoreVersion } from "../../shared/restoreVersion";
 import { mergeHeads } from "../../shared/stamped";
@@ -40,12 +40,6 @@ const isSamePage = (a: PageFile, b: PageFile) => {
 const withColorNoted = (page: PageFile, before: PageFile): PageFile => {
   const isUnnoted = page.appState.viewBackgroundColor !== before.appState.viewBackgroundColor && JSON.stringify(page.marks?.background) === JSON.stringify(before.marks?.background);
   return isUnnoted ? { ...page, marks: { ...page.marks, background: [(before.marks?.background?.[0] ?? 0) + 1, 0] } } : page;
-};
-
-/** The page with other versions of some of its shapes. */
-const instead = (page: PageFile, shapes: readonly ExcalidrawElement[]): PageFile => {
-  const others = new Map(shapes.map((shape) => [shape.id, shape]));
-  return { ...page, elements: page.elements.map((element) => others.get(element.id) ?? element) };
 };
 
 const visibleIds = (elements: readonly ExcalidrawElement[]) => new Set(elements.flatMap((element) => (element.isDeleted ? [] : [element.id])));
@@ -286,7 +280,7 @@ export class Session {
       this.seen = fingerprint(elements, viewBackgroundColor);
       canvas.show(elements, viewBackgroundColor, false);
     }
-    if (lost.length) await vault.keepVersion(instead(merged, lost)).catch(() => {}); // a safety net, not worth failing for
+    if (lost.length) await vault.keepVersion(withLost(merged, lost)).catch(() => {}); // a safety net, not worth failing for
   }
 
   /** Brings an earlier version back. What's here now goes into the history first, so this can be undone there too. */
