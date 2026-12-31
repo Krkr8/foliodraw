@@ -41,8 +41,10 @@ interface Options {
   onFailed?(id: string, error: unknown): void;
   /** False while someone writes: the pen comes first. */
   mayDraw?(): boolean;
-  /** Bytes. */
+  /** Bytes for all pictures together. */
   budget?: number;
+  /** Bytes for pages nobody is near to any more: they are quickly drawn again. */
+  spare?: number;
   /** Larger pages are drawn whole only this large, with a sharp part where the window is. */
   mostPixels?: number;
 }
@@ -55,7 +57,7 @@ const BEYOND = 0.35;
 const bytes = ({ width, height }: Region) => width * height * 4;
 const same = (a: number, b: number) => Math.abs(a / b - 1) < 1e-4;
 
-export function createPageImages({ draw, onReady, onFailed, mayDraw = () => true, budget = 200e6, mostPixels = 8e6 }: Options): PageImages {
+export function createPageImages({ draw, onReady, onFailed, mayDraw = () => true, budget = 200e6, spare = 40e6, mostPixels = 8e6 }: Options): PageImages {
   /** By page id, the one wanted longest ago first. */
   const kept = new Map<string, { whole?: Picture; part?: Picture }>();
   const failed = new Set<string>();
@@ -113,7 +115,12 @@ export function createPageImages({ draw, onReady, onFailed, mayDraw = () => true
     const near = new Set(wanted.map(({ id }) => id));
     const others = [...kept.keys()].filter((id) => !inView.has(id));
     for (const id of others) if (kept.get(id)!.part) drop(id, "part");
-    for (const id of [...others.filter((id) => !near.has(id)), ...others.filter((id) => near.has(id))]) {
+    const away = others.filter((id) => !near.has(id));
+    for (const id of away) {
+      if (total() <= budget && total(away.filter((id) => kept.has(id))) <= spare) break;
+      drop(id, "whole");
+    }
+    for (const id of others) {
       if (total() <= budget) return;
       drop(id, "whole");
     }

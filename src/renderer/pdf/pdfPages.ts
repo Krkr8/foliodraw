@@ -3,6 +3,12 @@ import type { Region } from "./pageImages";
 import { openPdf, UnusablePdf, type PdfFile, type PdfSource } from "./pdfFile";
 
 const FIRST_PART = 64 * 1024;
+/**
+ * pdf.js keeps fonts and full-size pictures of the pages it drew, 200 MB with
+ * large scans, and only gives them back when the file is closed. Opening it
+ * again takes about a tenth of a second.
+ */
+const IDLE_MS = 4000;
 
 /** Reads a document's PDF from the vault. The path is asked for every time, since a document can be renamed while it's open. */
 async function stored(docPath: () => string, fileId: string): Promise<PdfSource> {
@@ -28,38 +34,45 @@ export interface PdfPages {
 /** Every PDF a document uses, each opened when one of its pages is needed. */
 export function createPdfPages(docPath: () => string): PdfPages {
   const files = new Map<string, Promise<PdfFile>>();
+  /** How often each file is being used right now, and when it may be closed. */
+  const uses = new Map<string, { count: number; idle?: ReturnType<typeof setTimeout> }>();
   const forget = (id: string, file: Promise<PdfFile>) => {
     if (files.get(id) === file) files.delete(id);
     file.then((opened) => opened.close(), () => {});
   };
-  const open = (id: string) => {
+  /** Does something with a file, which gets opened if it isn't. */
+  const using = async <T>(id: string, action: (file: PdfFile) => T | Promise<T>, isStopped = () => false): Promise<T> => {
     const file = files.get(id) ?? stored(docPath, id).then(openPdf);
     files.set(id, file);
-    return file;
+    const use = uses.get(id) ?? { count: 0 };
+    uses.set(id, use);
+    clearTimeout(use.idle);
+    use.count++;
+    try {
+      return await action(await file);
+    } catch (error) {
+      if (isStopped() || !(await file.then((opened) => opened.isBroken(), () => true))) throw error;
+      forget(id, file);
+      throw new UnusablePdf("It can't be read.");
+    } finally {
+      use.count--;
+      const current = files.get(id);
+      if (!use.count && current) use.idle = setTimeout(() => forget(id, current), IDLE_MS);
+    }
   };
   return {
-    async draw({ file: id, page }, region, signal) {
-      const file = open(id);
-      try {
-        const opened = await file;
-        signal.throwIfAborted();
-        return await opened.draw(page, region, signal);
-      } catch (error) {
-        if (signal.aborted || !(await file.then((opened) => opened.isBroken(), () => true))) throw error;
-        forget(id, file);
-        throw new UnusablePdf("It can't be read.");
-      }
-    },
-    async count(id) {
-      const file = open(id);
-      try {
-        return (await file).pageCount;
-      } catch {
-        forget(id, file);
-        throw new UnusablePdf("It can't be read.");
-      }
-    },
+    draw: ({ file, page }, region, signal) =>
+      using(
+        file,
+        (opened) => {
+          signal.throwIfAborted();
+          return opened.draw(page, region, signal);
+        },
+        () => signal.aborted,
+      ),
+    count: (id) => using(id, ({ pageCount }) => pageCount),
     close() {
+      for (const { idle } of uses.values()) clearTimeout(idle);
       for (const [id, file] of files) forget(id, file);
     },
   };

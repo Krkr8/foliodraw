@@ -28,15 +28,16 @@ test("a notebook with 300 full pages opens quickly and stays smooth", { tag: "@s
   expect(await page.evaluate(() => window.__excalidraw.getSceneElements().length)).toBe(before + 4);
 
   const peak = await memoryOf(app);
+  await page.waitForTimeout(3000); // until the pictures' worker is gone
   await cleanUp(page);
   const memory = await memoryOf(app);
-  console.log(`memory: ${peak.toFixed(0)} MB while working, ${memory.toFixed(0)} MB after cleaning up`);
+  console.log(`memory: ${peak.toFixed(0)} MB while working, ${memory.toFixed(0)} MB at rest`);
 
   expect(opening).toBeLessThan(1000);
   expect(scrolling).toBeLessThanOrEqual(20);
   expect(drawing).toBeLessThanOrEqual(20);
-  expect(memory).toBeLessThan(700);
-  expect(peak).toBeLessThan(1300);
+  expect(memory).toBeLessThan(600);
+  expect(peak).toBeLessThan(900);
   await close();
 });
 
