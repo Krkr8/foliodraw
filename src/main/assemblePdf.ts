@@ -25,14 +25,23 @@ export interface Assembly {
 
 const PARENT = PDFName.of("Parent");
 const load = (bytes: Uint8Array) => PDFDocument.load(bytes, { updateMetadata: false, parseSpeed: ParseSpeeds.Fastest, password: "" });
+/** What was printed. Text that can't be made searchable stays as it is: half changed, it could look wrong. */
+async function loadPrinted(bytes: Uint8Array) {
+  const pdf = await load(bytes);
+  try {
+    makeSearchable(pdf);
+    return pdf;
+  } catch {
+    return load(bytes);
+  }
+}
 
 /**
  * Makes one PDF. The file most pages come from is the base and is changed only
  * where needed, so its links, chapters and forms go on working.
  */
 export async function assemblePdf({ parts, title, pages }: Assembly): Promise<Uint8Array> {
-  const printed = await Promise.all(parts.map(load));
-  printed.forEach(makeSearchable);
+  const printed = await Promise.all(parts.map(loadPrinted));
   const prints = printed.flatMap((part) => part.getPages());
   const wanted = pages ?? prints.map((): FinalPage => ({ printed: true }));
 
