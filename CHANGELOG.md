@@ -2,7 +2,8 @@
 
 ## 0.3.2
 
-- **Fixed:** Arabic, Persian and Hebrew text in exported PDFs can be searched and copied. In the handwriting font, Edge, Chrome and Brave found only half of our test words before, and now they find nine of ten. Words with vowel marks, and signs like ﷺ, still depend on the PDF reader.
+- **Less memory with scanned PDFs.** A few seconds after you stop, FolioDraw gives back the pictures it no longer needs. With large scans on Windows, it then needs about 400 MB instead of 830.
+- **Fixed:** Arabic, Persian and Hebrew text in exported PDFs can be searched and copied. In the handwriting font, Edge, Chrome and Brave found only half of our test words before, and now they find nine of ten. Words with vowel marks, brackets, and signs like ﷺ still depend on the PDF reader.
 - **Fixed:** the first text you pasted could get a box that was too narrow, and exports cut it off.
 
 ## 0.3.1

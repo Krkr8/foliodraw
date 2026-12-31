@@ -208,7 +208,11 @@ test("resizing a note leaves the writing where it is", async () => {
 test("arrow keys, deleting and duplicating mean the writing on a note too", async () => {
   const { page, close } = await launchApp();
   await writtenNote(page);
-  const select = (id: string) => page.evaluate((id) => window.__excalidraw.updateScene({ appState: { selectedElementIds: { [id]: true } } }), id);
+  /** It takes effect a moment later, and a test is fast enough to press a key before that. */
+  const select = async (id: string) => {
+    await page.evaluate((id) => window.__excalidraw.updateScene({ appState: { selectedElementIds: { [id]: true } } }), id);
+    await expect.poll(() => selected(page)).toEqual([id]);
+  };
   await select("note");
   await page.keyboard.press("ArrowRight");
   await page.keyboard.press("ArrowRight");

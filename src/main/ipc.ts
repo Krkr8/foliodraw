@@ -2,6 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain } from "electron";
 import { basename, dirname, extname, join } from "node:path";
 import type { FinalPdfPage, FinishedPdf } from "../shared/bridge";
 import { DEFAULT_SETTINGS, type Settings } from "../shared/settings";
+import { freeMemory } from "./freeMemory";
 import type { LibraryStore } from "./library";
 import { finishPdf, printPdf, takeFinished } from "./pdf";
 import type { SettingsStore, StoredSettings } from "./settings";
@@ -24,6 +25,7 @@ export function registerIpc({ settings, library, updater, vaults }: { settings: 
   const visible = ({ deviceId: _id, vault: _vault, recent: _recent, ...rest }: StoredSettings): Settings => rest;
 
   handle("version", () => app.getVersion());
+  ipcMain.handle("memory:free", ({ sender }) => freeMemory(sender));
 
   let exportFolder = app.getPath("documents");
   handle("saveAs", async (name: string, content: Uint8Array | FinishedPdf) => {
