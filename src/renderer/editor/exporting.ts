@@ -4,6 +4,7 @@ import type { BinaryFiles, ExcalidrawImperativeAPI } from "@excalidraw/excalidra
 import type { FinishedPdf } from "../../shared/bridge";
 import type { PageSize } from "../../shared/types";
 import { arabicFontRules } from "./arabicFont";
+import { withFullEnds } from "./strokeEnds";
 
 export type ExportFormat = "pdf" | "png" | "svg" | "excalidraw";
 
@@ -59,7 +60,7 @@ export const excalidrawFile = (elements: readonly ExcalidrawElement[], viewBackg
 
 /** The shapes to export: the selected ones with the texts and frame contents that belong to them, or all. */
 function shapesToExport(api: ExcalidrawImperativeAPI, onlySelected: boolean): readonly NonDeleted<ExcalidrawElement>[] {
-  const elements = api.getSceneElements();
+  const elements = withFullEnds(api.getSceneElements());
   if (!onlySelected) return elements;
   const { selectedElementIds } = api.getAppState();
   const selected = (id: string | null | undefined) => !!id && !!selectedElementIds[id];
