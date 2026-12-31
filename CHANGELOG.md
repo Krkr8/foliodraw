@@ -4,7 +4,7 @@
 
 Smoother and lighter. Sync through your own Google Drive comes next.
 
-- **Smooth scrolling through full pages.** Racing through a notebook with hundreds of strokes on every page no longer stutters. While you scroll, pages show a picture of what's on them, and the strokes themselves are there when you stop or touch the page with the pen.
+- **Smooth scrolling through full pages.** Racing through a notebook with hundreds of strokes on every page no longer stutters. While you scroll, full pages show a picture of your writing (other things look simpler for that moment), and the strokes themselves are there when you stop or touch the page with the pen.
 - **Less memory**, above all with PDFs: a long book needs about a quarter less, and large scans about 40% less.
 - **What you write on a sticky note belongs to it.** It moves along with the note, and it's copied, duplicated and deleted with it.
 - **Fixed:** pen strokes ended a little too early after a drawing was opened again, and in exports.

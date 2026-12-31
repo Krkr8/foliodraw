@@ -233,6 +233,65 @@ test("arrow keys, deleting and duplicating mean the writing on a note too", asyn
   await close();
 });
 
+test("cutting and copying a note mean the writing on it too", async () => {
+  test.skip(process.platform === "win32", "test windows share the clipboard with whoever uses the computer");
+  const { app, page, close } = await launchApp();
+  await writtenNote(page);
+  const select = async () => {
+    await page.evaluate(() => window.__excalidraw.updateScene({ appState: { selectedElementIds: {} } }));
+    await dragOn(page, [310, 380], [310, 380], 1);
+    await expect.poll(() => selected(page)).toEqual(["note"]);
+  };
+  const count = () => types(page).then((all) => all.length);
+  /** It gets there a moment later. */
+  const onClipboard = () => expect.poll(() => app.evaluate(async ({ clipboard }) => (await clipboard.readText()).split('"freedraw"').length - 1)).toBe(2);
+  await select();
+  await page.keyboard.press("Control+c");
+  await onClipboard();
+  await page.keyboard.press("Control+v");
+  await expect.poll(count).toBe(7);
+  await page.keyboard.press("Control+z");
+  await expect.poll(count).toBe(4);
+  await select();
+  await page.keyboard.press("Control+x");
+  await expect.poll(async () => Object.keys(await placesOf(page))).toEqual(["beside"]);
+  await onClipboard();
+  await page.keyboard.press("Control+v");
+  await expect.poll(() => types(page)).toEqual(["freedraw", "rectangle", "freedraw", "freedraw"]);
+  await close();
+});
+
+test("tapping a stroke on a note selects that stroke, also with a hand that isn't quite still", async () => {
+  const { page, close } = await launchApp();
+  await writtenNote(page);
+  // To the right of the panel that opens for what's selected.
+  await page.evaluate(() => window.__excalidraw.updateScene({ appState: { scrollX: 300 } }));
+  for (const by of [0, 1, 3]) {
+    await page.evaluate(() => window.__excalidraw.updateScene({ appState: { selectedElementIds: {} } }));
+    const { one } = await placesOf(page);
+    await dragOn(page, [one![0]! + 5, one![1]! + 12], [one![0]! + 5 + by, one![1]! + 12], 1);
+    await page.waitForTimeout(100);
+    expect(await selected(page)).toEqual(["one"]);
+    expect((await placesOf(page)).note).toEqual(START.note);
+  }
+  await page.keyboard.press("Delete");
+  await expect.poll(async () => Object.keys(await placesOf(page))).toEqual(["note", "two", "beside"]);
+  await close();
+});
+
+test("a grouped note that's dragged by its writing takes the group along", async () => {
+  const { page, close } = await launchApp();
+  await writtenNote(page);
+  await page.evaluate(() => {
+    const api = window.__excalidraw;
+    api.updateScene({ elements: api.getSceneElements().map((element) => (["note", "beside"].includes(element.id) ? { ...element, groupIds: ["group"], version: 2, versionNonce: 2 } : element)) });
+  });
+  await dragOn(page, [125, 292], [325, 342]);
+  await expect.poll(() => placesOf(page)).toEqual({ ...MOVED, beside: [320, 500] });
+  await expect.poll(async () => (await selected(page)).sort()).toEqual(["beside", "note"]);
+  await close();
+});
+
 test("a note dragged to the next page takes its writing there, also in the files", async () => {
   const vault = await tempDir();
   const { page, close } = await launchApp({ vault, notebook: 2 });

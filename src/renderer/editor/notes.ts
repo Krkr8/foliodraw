@@ -34,7 +34,8 @@ function notesOfInk(elements: readonly ExcalidrawElement[]): Map<string, string>
     else if (notes.length && element.type === "freedraw" && !element.isDeleted && !element.locked && element.points.length) {
       const middle = middleOf(element);
       const note = notes.findLast((note) => isOn(note, middle));
-      if (note) owners.set(element.id, note.id);
+      // A circle around the note has its middle there, too.
+      if (note && element.points.filter(([x, y]) => isOn(note, { x: element.x + x, y: element.y + y })).length * 2 >= element.points.length) owners.set(element.id, note.id);
     }
   }
   return owners;

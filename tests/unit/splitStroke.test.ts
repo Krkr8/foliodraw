@@ -1,5 +1,6 @@
 import type { ExcalidrawFreeDrawElement } from "@excalidraw/excalidraw/element/types";
 import { describe, expect, it } from "vitest";
+import { withFullEnds } from "../../src/renderer/editor/strokeEnds";
 import { splitStroke } from "../../src/renderer/pen/splitStroke";
 
 const stroke = (points: [number, number][], changes: object = {}) => {
@@ -93,6 +94,12 @@ describe("splitStroke", () => {
     expect(new Set([a!.id, b!.id, "original"]).size).toBe(3);
     const [again] = splitStroke(a!, [[20, 0]], 5)!;
     expect(again!.customData?.splitFrom).toBe("original");
+  });
+
+  it("makes pieces that end where they were cut, also after they're read again", () => {
+    const [left] = splitStroke(line, [[50, 0]], 5)!;
+    expect(withFullEnds([left!])).toEqual([left]);
+    expect(left!.pressures).toHaveLength(left!.points.length);
   });
 
   it("works without pressures", () => {

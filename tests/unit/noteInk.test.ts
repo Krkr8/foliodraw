@@ -27,6 +27,12 @@ it("gives a stroke to the uppermost note below it", () => {
   expect(noteUnder("a", elements)).toBeUndefined();
 });
 
+it("leaves a circle around the note alone, but not one drawn on it", () => {
+  const circle = (id: string, radius: number) =>
+    element(id, { type: "freedraw", x: 100 + radius, y: 50, width: 2 * radius, height: 2 * radius, points: Array.from({ length: 41 }, (_, i) => [radius * (Math.cos((i * Math.PI) / 20) - 1), radius * Math.sin((i * Math.PI) / 20)]) });
+  expect(on(["n"], note("n", 0, 0), circle("around", 300), circle("on it", 40))).toEqual(["on it"]);
+});
+
 it("follows a turned note", () => {
   const turned = note("n", 0, 0, { angle: Math.PI / 2 }); // now from 50, -50 to 150, 150
   expect(on(["n"], turned, stroke("in what it covers now", 120, 130), stroke("in what it covered", 40, 50))).toEqual(["in what it covers now"]);

@@ -206,11 +206,9 @@ export class Vault {
   }
 
   async createDocument(parent: string, name: string, kind: DocumentKind = "whiteboard"): Promise<string> {
-    const path = await this.free(parent, name, true);
     const document = this.newDocument(kind);
     const page = this.newPage(document, "a0");
-    await this.make(parent, path, document, async (temp) => writeAtomic(join(temp, "pages", `${page.folio.id}.json`), JSON.stringify(page)));
-    return path;
+    return this.make(parent, () => this.free(parent, name, true), document, async (temp) => writeAtomic(join(temp, "pages", `${page.folio.id}.json`), JSON.stringify(page)));
   }
 
   /**
@@ -219,14 +217,12 @@ export class Vault {
    */
   async importPdf(parent: string, name: string, source: Uint8Array | string, sizes: readonly PageSize[]): Promise<string> {
     checkSizes(sizes);
-    const path = await this.freeFor(parent, usableName(name, "PDF"));
     const document = this.newDocument("pdf", sizes[0]);
-    await this.make(parent, path, document, async (temp) => {
+    return this.make(parent, () => this.freeFor(parent, usableName(name, "PDF")), document, async (temp) => {
       const file = await this.keepPdf(join(temp, "assets"), source);
       const positions = generateNKeysBetween(null, null, sizes.length);
       await this.lists.write(temp, document.id, this.pagesOf(document, file, sizes, positions));
     });
-    return path;
   }
 
   private pagesOf(document: DocumentFile, file: string, sizes: readonly PageSize[], positions: string[]): PageHead[] {
@@ -260,9 +256,10 @@ export class Vault {
     }
   }
 
-  /** Writes a new document. */
-  private make(parent: string, path: string, document: DocumentFile, fill: (temp: string) => Promise<void>): Promise<void> {
+  /** Writes a new document and returns its path. From the first moment, `idle` waits for it. */
+  private make(parent: string, findPath: () => Promise<string>, document: DocumentFile, fill: (temp: string) => Promise<void>): Promise<string> {
     return this.inTurn(document.id, async () => {
+      const path = await findPath();
       // Made under a hidden name first, so a half-made document never shows up.
       const temp = join(this.locateFolder(parent), `${UNFINISHED}${document.id}`);
       try {
@@ -271,6 +268,7 @@ export class Vault {
         await writeAtomic(join(temp, "document.json"), JSON.stringify(document));
         await fill(temp);
         await renameWithRetry(temp, this.locate(path));
+        return path;
       } catch (error) {
         await rm(temp, { recursive: true, force: true });
         throw error;
