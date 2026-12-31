@@ -1,9 +1,9 @@
-import { exportToCanvas, getNonDeletedElements, restoreElements } from "@excalidraw/excalidraw";
+import { exportToCanvas, getNonDeletedElements } from "@excalidraw/excalidraw";
 import type { BinaryFileData, BinaryFiles } from "@excalidraw/excalidraw/types";
 import { useEffect, useRef, useState } from "react";
-import { inOrder } from "../../shared/orderKeys";
 import type { PageFile, Version } from "../../shared/types";
 import { Dialog } from "../Dialog";
+import { read } from "../editor/sessions";
 import { currentTheme } from "../theme";
 import "./history.css";
 
@@ -41,7 +41,7 @@ export function HistoryDialog({ pageId, loadImages, onRestore, onClose }: Props)
         const version = await vault.readVersion(pageId, chosen);
         const files: BinaryFiles = Object.fromEntries((await loadImages(version)).map((file) => [file.id, file]));
         const canvas = await exportToCanvas({
-          elements: getNonDeletedElements(restoreElements(inOrder(version.elements), null)),
+          elements: getNonDeletedElements(read(version.elements)),
           appState: { ...version.appState, exportWithDarkMode: currentTheme() === "dark", exportBackground: true },
           files,
           maxWidthOrHeight: 800,

@@ -8,6 +8,7 @@ import { mergeHeads } from "../../shared/stamped";
 import type { PageChange, PageFile, TreeNode } from "../../shared/types";
 import type { Canvas } from "./canvas";
 import { ImageStore } from "./images";
+import { withFullEnds } from "./strokeEnds";
 import { createSaver, type SaveState } from "./saver";
 
 /*
@@ -20,7 +21,7 @@ import { createSaver, type SaveState } from "./saver";
 type Remote = Parameters<typeof reconcileElements>[1];
 
 /** Fills in what a file from another version or program leaves out. */
-export const read = (elements: readonly ExcalidrawElement[]) => restoreElements(inOrder(elements), null);
+export const read = (elements: readonly ExcalidrawElement[]) => withFullEnds(restoreElements(inOrder(elements), null));
 
 /** Changes when any shape or the background changes. */
 const fingerprint = (elements: readonly ExcalidrawElement[], background: string) => `${hashElementsVersion(elements)} ${elements.length} ${background}`;
