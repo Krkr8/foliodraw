@@ -34,6 +34,11 @@ const MATTERS = new RegExp(`${RIGHT_TO_LEFT.source}|[\\u200c\\u200d]`);
 
 /** Chromium marks only words of several glyphs as reversed. */
 const isRightToLeft = (line: string) => line === "/ReversedChars BMC" || RIGHT_TO_LEFT.test(textOf(MEANING.exec(line)?.[1] ?? ""));
+/**
+ * Dots mean nothing, but PDFium (Chrome, Edge) would put a junk character in the
+ * text for each. It skips what's marked as only a line break, and so do the others.
+ */
+const MEANS_NOTHING = "/Span<</ActualText <FEFF000A> >> BDC";
 const short = (value: number) => String(+value.toFixed(5));
 
 /** Only one of the glyphs gets the whole meaning: the widest, since dots and vowel marks are narrow. */
@@ -87,9 +92,9 @@ function read(lines: readonly string[], fontOf: FontOf): { matrix: string; words
 }
 
 /** Draws glyphs in the same font and at the same height as one text. */
-function write(matrix: string, pieces: readonly Piece[]): string[] {
+function write(matrix: string, pieces: readonly Piece[], mark?: string): string[] {
   if (!pieces.length) return [];
-  const lines = ["BT", matrix];
+  const lines = ["BT", ...(mark ? [mark] : []), matrix];
   let choice = "";
   let [x, y] = [0, 0];
   for (let i = 0; i < pieces.length; ) {
@@ -110,7 +115,7 @@ function write(matrix: string, pieces: readonly Piece[]): string[] {
     }
     lines.push(text.includes(">") ? `[<${text}>] TJ` : `<${text}> Tj`);
   }
-  return [...lines, "ET"];
+  return [...lines, ...(mark ? ["EMC"] : []), "ET"];
 }
 
 function rewrite(content: string, fontOf: FontOf): string {
@@ -129,7 +134,7 @@ function rewrite(content: string, fontOf: FontOf): string {
     const text = block.some(isRightToLeft) ? read(block, fontOf) : null;
     if (text) {
       written.push(...write(text.matrix, text.words));
-      dots.push(...write(text.matrix, text.dots));
+      dots.push(...write(text.matrix, text.dots, MEANS_NOTHING));
     } else for (const line of lines.slice(i, end + 1)) written.push(line);
     i = end;
   }

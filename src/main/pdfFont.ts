@@ -147,9 +147,9 @@ export class PdfFont {
 
   /** Writes the meanings from left to right, and the codes that were added. */
   save() {
-    if (![...this.meanings.values()].some((text) => RIGHT_TO_LEFT.test(text))) return;
+    if (!this.added.size && ![...this.meanings.values()].some((text) => RIGHT_TO_LEFT.test(text))) return;
     const lines = [...this.meanings].map(([code, text]) => {
-      const meaning = visual(text) || "\0";
+      const meaning = visual(text) || "\u200b";
       return `<${hexOf(code, this.digits)}> <${Array.from({ length: meaning.length }, (_, i) => hexOf(meaning.charCodeAt(i), 4)).join("")}>`;
     });
     const lists: string[] = [];
