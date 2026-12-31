@@ -12,6 +12,7 @@ import { chooseTheme, currentTheme } from "../theme";
 import { ExportDialog } from "./ExportDialog";
 import type { ExportSource } from "./exporting";
 import { loadLibrary, saveLibrary } from "./library";
+import { attachNoteInk } from "./noteInk";
 import { StickyNotes } from "./StickyNotes";
 import type { Session } from "./sessions";
 import type { Area } from "./stickyNote";
@@ -58,6 +59,7 @@ export function Board({ start, onReady, onChange, exportSource, page, hasBackgro
     return close;
   }, [api, ready]);
   useEffect(() => (api ? attachPenInput(host.current!, api, currentSettings) : undefined), [api]);
+  useEffect(() => (api ? attachNoteInk(host.current!, api) : undefined), [api]);
 
   return (
     <div className={`board ${hasBackground ? "" : "notebook"}`} ref={host}>

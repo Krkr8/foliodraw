@@ -136,3 +136,112 @@ test("in a notebook a note goes on the page in view, also when the page is only 
   expect(box!.x + box!.width).toBeLessThanOrEqual(794);
   await close();
 });
+
+// --- Writing on a note goes with it ---
+
+/** A note at 300, 250 on the canvas with two strokes on it, and a stroke beside it. In a notebook the page begins at 0, 0. */
+async function writtenNote(page: Page, y = 250) {
+  await page.evaluate((y) => {
+    const base = { angle: 0, strokeWidth: 1, strokeStyle: "solid", roughness: 0, opacity: 100, groupIds: [], frameId: null, index: null, roundness: null, seed: 1, version: 1, versionNonce: 1, isDeleted: false, boundElements: null, updated: 1, link: null, locked: false };
+    const note = { ...base, id: "note", type: "rectangle", x: 100, y, width: 220, height: 140, strokeColor: "transparent", backgroundColor: "#ffec99", fillStyle: "solid", customData: { note: true } };
+    const ink = (id: string, x: number, y: number) => ({ ...base, id, type: "freedraw", x, y, width: 60, height: 24, strokeColor: "#1e1e1e", backgroundColor: "transparent", fillStyle: "solid", simulatePressure: true, pressures: [], lastCommittedPoint: null, points: Array.from({ length: 7 }, (_, i) => [i * 10, (i % 2) * 24]) });
+    window.__excalidraw.updateScene({ elements: [note, ink("one", 120, y + 30), ink("two", 200, y + 60), ink("beside", 120, y + 200)] as never, captureUpdate: "IMMEDIATELY" });
+    window.__excalidraw.setActiveTool({ type: "selection" });
+  }, y);
+}
+const placesOf = (page: Page) => page.evaluate(() => Object.fromEntries(window.__excalidraw.getSceneElements().map(({ id, x, y }) => [id, [Math.round(x), Math.round(y)]])));
+const selected = (page: Page) => page.evaluate(() => Object.keys(window.__excalidraw.getAppState().selectedElementIds));
+/** From one place on the canvas to another. */
+async function dragOn(page: Page, from: [number, number], to: [number, number], steps = 6) {
+  const places = await page.evaluate((places) => {
+    const { scrollX, scrollY, zoom, offsetLeft, offsetTop } = window.__excalidraw.getAppState();
+    return places.map(([x, y]) => [(x! + scrollX) * zoom.value + offsetLeft, (y! + scrollY) * zoom.value + offsetTop]);
+  }, [from, to]);
+  await page.mouse.move(places[0]![0]!, places[0]![1]!);
+  await page.mouse.down();
+  await page.mouse.move(places[1]![0]!, places[1]![1]!, { steps });
+  await page.mouse.up();
+}
+const START = { note: [100, 250], one: [120, 280], two: [200, 310], beside: [120, 450] };
+const MOVED = { note: [300, 300], one: [320, 330], two: [400, 360], beside: [120, 450] };
+
+for (const [where, grab, steps] of [["its color", [110, 380], 6], ["the writing on it", [125, 292], 6], ["its color, with a flick", [110, 380], 1]] as const)
+  test(`a note moves with the writing on it when it's dragged by ${where}, and one undo puts all back`, async () => {
+    const { page, close } = await launchApp();
+    await writtenNote(page);
+    await dragOn(page, [...grab], [grab[0] + 200, grab[1] + 50], steps);
+    await expect.poll(() => placesOf(page)).toEqual(MOVED);
+    // Only the note is selected, so its handles and colors are its own.
+    await expect.poll(() => selected(page)).toEqual(["note"]);
+    await page.keyboard.press("Control+z");
+    await expect.poll(() => placesOf(page)).toEqual(START);
+    await close();
+  });
+
+test("a stroke on a note can still be moved, erased and changed by itself", async () => {
+  const { page, close } = await launchApp();
+  await writtenNote(page);
+  // To the right of the panel that opens for what's selected.
+  await page.evaluate(() => window.__excalidraw.updateScene({ appState: { selectedElementIds: { one: true }, scrollX: 300 } }));
+  await dragOn(page, [145, 292], [195, 292]); // its edges are for resizing it
+  await expect.poll(() => placesOf(page)).toEqual({ ...START, one: [170, 280] });
+  await page.evaluate(() => {
+    window.__excalidraw.updateScene({ appState: { selectedElementIds: {} } });
+    window.__excalidraw.setActiveTool({ type: "eraser" });
+  });
+  await dragOn(page, [250, 318], [250, 345]); // clear of the one that was moved
+  await expect.poll(async () => Object.keys(await placesOf(page))).not.toContain("two"); // it's in pieces now
+  expect(Object.keys(await placesOf(page))).toEqual(expect.arrayContaining(["note", "one", "beside"]));
+  await close();
+});
+
+test("resizing a note leaves the writing where it is", async () => {
+  const { page, close } = await launchApp();
+  await writtenNote(page);
+  await page.evaluate(() => window.__excalidraw.updateScene({ appState: { selectedElementIds: { note: true } } }));
+  await dragOn(page, [324, 394], [424, 444]);
+  await expect.poll(() => page.evaluate(() => window.__excalidraw.getSceneElements()[0]!.width)).toBeGreaterThan(280);
+  expect(await placesOf(page)).toEqual(START);
+  await close();
+});
+
+test("arrow keys, deleting and duplicating mean the writing on a note too", async () => {
+  const { page, close } = await launchApp();
+  await writtenNote(page);
+  const select = (id: string) => page.evaluate((id) => window.__excalidraw.updateScene({ appState: { selectedElementIds: { [id]: true } } }), id);
+  await select("note");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowRight");
+  const { note, one, beside } = await placesOf(page);
+  expect(note![0]).toBeGreaterThan(100);
+  expect(one![0]! - note![0]!).toBe(20);
+  expect(beside).toEqual(START.beside);
+  await expect.poll(() => selected(page)).toEqual(["note"]);
+  await page.keyboard.press("Control+d");
+  await expect.poll(() => types(page).then((all) => all.length)).toBe(7);
+  await page.keyboard.press("Control+z");
+  await expect.poll(() => types(page).then((all) => all.length)).toBe(4);
+  await select("note");
+  await page.keyboard.press("Delete");
+  await expect.poll(async () => Object.keys(await placesOf(page))).toEqual(["beside"]);
+  await page.keyboard.press("Control+z");
+  await expect.poll(async () => Object.keys(await placesOf(page)).length).toBe(4);
+  // With the button, as on a tablet.
+  await select("note");
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect.poll(async () => Object.keys(await placesOf(page))).toEqual(["beside"]);
+  await close();
+});
+
+test("a note dragged to the next page takes its writing there, also in the files", async () => {
+  const vault = await tempDir();
+  const { page, close } = await launchApp({ vault, notebook: 2 });
+  await page.evaluate(() => window.__excalidraw.updateScene({ appState: { zoom: { value: 0.4 as never }, scrollY: 200 } }));
+  await page.waitForTimeout(300);
+  const ids = async () => (await pagesOnDisk(vault)).map((each) => live(each).map(({ id }) => id).sort());
+  await writtenNote(page);
+  await expect.poll(ids).toEqual([["beside", "note", "one", "two"], []]);
+  await dragOn(page, [110, 380], [110, 1580]);
+  await expect.poll(ids).toEqual([["beside"], ["note", "one", "two"]]);
+  await close();
+});
