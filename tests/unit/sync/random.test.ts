@@ -5,7 +5,7 @@ import { folderStorage } from "../../../src/main/sync/folderStorage";
 import type { Storage } from "../../../src/main/sync/storage";
 import { parsePage } from "../../../src/shared/checkPage";
 import { random, visible } from "../merging";
-import { draw, paths, seen, settle, World, type Device } from "./devices";
+import { draw, paths, seen, settle, World, writtenAt, type Device } from "./devices";
 
 /** After a change to sync, run more of them: `SEEDS=200 npx vitest run tests/unit/sync/random`. */
 const SEEDS = Number(process.env.SEEDS ?? 15);
@@ -158,7 +158,12 @@ async function run(seed: number, world: World) {
     await settle(...devices);
     await settle(...devices);
     for (const { sync } of devices) expect(sync.status).toEqual({ state: "done", waiting: 0, damaged: 0 });
-    const [first, ...others] = await Promise.all(devices.map(seen));
+    const written = await writtenAt(world.shared);
+    await settle(...devices);
+    expect(await writtenAt(world.shared), "nothing more to say").toEqual(written);
+    // On Windows, each device can have a folder with other capitals.
+    const isLoose = await devices[0]!.vault.ignoresCapitals();
+    const [first, ...others] = await Promise.all(devices.map(async (device) => Object.fromEntries(Object.entries(await seen(device)).map(([path, document]) => [isLoose ? path.toLowerCase() : path, document]))));
     for (const other of others) expect(other, "the same everywhere").toEqual(first);
     for (const { vault, id } of devices) {
       for (const path of await paths({ vault } as Device)) {

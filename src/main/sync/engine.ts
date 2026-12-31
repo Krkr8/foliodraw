@@ -8,7 +8,7 @@ import { deviceNumber } from "../settings";
 import { nameKey } from "../vault/names";
 import { renameWithRetry, writeAtomic } from "../vault/atomicWrite";
 import { OWN_FOLDER, UNFINISHED, type Vault } from "../vault/vault";
-import { mergeInfo, readCopy, readDevice, withoutBlindDeletion, type DeviceFile, type DocumentCopy, type Info } from "./copies";
+import { mergeInfo, readCopy, readDevice, withoutBlindDeletion, type DeviceFile, type DocumentCopy, type Info, type Place as DocumentPlace } from "./copies";
 import { DocumentFiles, type Place } from "./document";
 import { isSamePlace, parentOf, pathFor, placeOf, separate } from "./places";
 import { noDetails, SyncState, type Details, type Summary } from "./state";
@@ -236,6 +236,7 @@ class Round {
   private readonly changed: string[] = [];
   private waiting = 0;
   private problem: string | undefined;
+  private ignoresCapitals = false;
 
   constructor(
     private readonly vault: Vault,
@@ -252,6 +253,7 @@ class Round {
     const devices = await this.storage.devices();
     if (this.state.uploaded && !devices.some(({ id }) => id === this.device)) throw new StorageProblem("What this computer had synced isn't there any more. Turn sync off and on again to start over.");
     const { documents } = this.state;
+    this.ignoresCapitals = await this.vault.ignoresCapitals();
     this.noteTrashed();
     const isQuiet =
       paths?.size === 0 && !this.state.isNew && devices.every(({ id, version }) => id === this.device || this.state.devices[id]?.version === version) && !Object.values(documents).some(({ isOpen }) => isOpen) && !this.news().length && !this.toDo().length && this.isUploaded();
@@ -373,12 +375,18 @@ class Round {
     return { info, at: null, theirs: {} };
   }
 
+  /** On Windows, a folder has the capitals with which it was made here. Other devices may write it in another way. */
+  private isAt(path: string, wanted: DocumentPlace): boolean {
+    const place = placeOf(path);
+    return isSamePlace(place, wanted) || (this.ignoresCapitals && place.name === wanted.name && nameKey(place.folder) === nameKey(wanted.folder));
+  }
+
   /** Someone renamed or moved it here, or took it out of the trash. */
   private notePlace(summary: Summary, path: string) {
     const { info } = summary;
     if (summary.at === path) return;
     const place = placeOf(path);
-    const isMoved = !isSamePlace(place, summary.at === null ? info.place.v : placeOf(summary.at));
+    const isMoved = summary.at === null ? !this.isAt(path, info.place.v) : !isSamePlace(place, placeOf(summary.at));
     summary.info = {
       ...info,
       ...(isMoved && { place: { v: place, n: info.place.n + 1, d: this.device } }),
@@ -458,7 +466,7 @@ class Round {
   private toDo() {
     return Object.entries(this.state.documents).flatMap(([id, summary]) => {
       const { info, at, mine, isOpen } = summary;
-      const isInPlace = info.trashed.v ? at === null : at !== null && isSamePlace(placeOf(at), info.place.v);
+      const isInPlace = info.trashed.v ? at === null : at !== null && this.isAt(at, info.place.v);
       return isOpen || !isInPlace || !mine || this.isOld(summary) || this.copyChanged(id, summary) ? [{ id }] : [];
     });
   }
@@ -568,15 +576,24 @@ class Round {
         again(at);
         continue;
       }
-      await this.vault.trash(at);
+      const folder = await this.vault.trash(at);
       summary.at = null;
+      // Or even in that moment. Then it comes back.
+      if (await files.scan({ folder, path: null })) this.countChange(summary);
+      if (!summary.info.trashed.v) {
+        const { v } = summary.info.place;
+        summary.at = await this.vault.putIn(folder, v.folder, v.name);
+        if (summary.at !== at) this.options.moved?.(at, summary.at);
+        this.changed.push(at, summary.at);
+        continue;
+      }
       this.options.trashed?.(at);
       this.changed.push(at);
     }
 
     let left = [...this.work.values()].filter(({ summary, files }) => {
       const { info, at } = summary;
-      return !info.trashed.v && (at === null ? files.hasPages() : !isSamePlace(placeOf(at), info.place.v));
+      return !info.trashed.v && (at === null ? files.hasPages() : !this.isAt(at, info.place.v));
     });
     for (let isStuck = false; left.length; ) {
       const stay: Work[] = [];
@@ -613,7 +630,7 @@ class Round {
       return true;
     }
     const inTheWay = isStuck && Object.values(this.state.documents).find((other) => other.at !== null && nameKey(other.at) === nameKey(target));
-    if (!inTheWay || isSamePlace(placeOf(inTheWay.at!), inTheWay.info.place.v)) return false;
+    if (!inTheWay || this.isAt(inTheWay.at!, inTheWay.info.place.v)) return false;
     const { v } = inTheWay.info.place;
     const from = inTheWay.at!;
     inTheWay.at = await this.vault.putIn(this.vault.locate(from), v.folder, v.name);
@@ -622,8 +639,9 @@ class Round {
     return false;
   }
 
-  private async relocate(summary: Summary, from: string, to: string) {
-    await renameWithRetry(this.vault.locate(from), this.vault.locate(to));
+  private async relocate(summary: Summary, from: string, wanted: string) {
+    await renameWithRetry(this.vault.locate(from), this.vault.locate(wanted));
+    const to = await this.vault.asOnDisk(wanted);
     summary.at = to;
     this.options.moved?.(from, to);
     this.changed.push(from, to);

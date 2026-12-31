@@ -271,6 +271,36 @@ describe("names and folders", () => {
     expect([a.sync.status.state, b.sync.status.state]).toEqual(["done", "done"]);
   });
 
+  // Windows takes these for the same folder. `tool/like-windows.sh` runs this like there.
+  it("in folders that differ only in capitals come to rest", async () => {
+    await a.vault.createFolder("", "Uni");
+    await b.vault.createFolder("", "uni");
+    await a.vault.createDocument("Uni", "One");
+    await b.vault.createDocument("uni", "Two");
+    await settle(a, b);
+    await settle(a, b);
+    const before = await writtenAt(world.shared);
+    await settle(a, b);
+    expect(await writtenAt(world.shared)).toEqual(before);
+    const names = async (device: Device) => (await paths(device)).map((path) => path.toLowerCase());
+    expect([await names(a), await names(b)]).toEqual([["uni/one.folio", "uni/two.folio"], ["uni/one.folio", "uni/two.folio"]]);
+
+    // Renaming the folder that way doesn't start it again, and a real move still works.
+    const [one] = await paths(a);
+    await rename(join(a.root, dirname(one!)), join(a.root, "between"));
+    await rename(join(a.root, "between"), join(a.root, "UNI"));
+    await settle(a, b);
+    await settle(a, b);
+    const after = await writtenAt(world.shared);
+    await settle(a, b);
+    expect(await writtenAt(world.shared)).toEqual(after);
+    await b.vault.move((await paths(b))[0]!, "");
+    await settle(b, a);
+    expect(await names(a)).toEqual(await names(b));
+    expect(await names(a)).toHaveLength(2);
+    expect((await names(a)).filter((path) => !path.includes("/"))).toHaveLength(1);
+  });
+
   it("don't push away something else that's already there", async () => {
     await mkdir(join(b.root, "Notes.folio"));
     await writeFile(join(b.root, "Notes.folio", "mine.txt"), "mine");
@@ -357,6 +387,20 @@ describe("deleting a document", () => {
     await a.vault.trash(path);
     await settle(a, slow);
     for (const device of [a, slow]) expect(await shapesOn(device, path)).toEqual(expect.arrayContaining(["fromA", "fromB"]));
+  });
+
+  it("counts less than something saved right before it goes to the trash here", async () => {
+    await a.vault.trash(path);
+    await a.sync.now();
+    const trash = b.vault.trash.bind(b.vault);
+    b.vault.trash = async (path) => {
+      await draw(b, path, { late: {} });
+      return trash(path);
+    };
+    await b.sync.now();
+    await settle(b, a);
+    for (const device of [a, b]) expect(await shapesOn(device, path)).toEqual(["late", "s"]);
+    expect(await seen(b)).toEqual(await seen(a));
   });
 
   it("while an image for it is coming in leaves nothing at its place", async () => {

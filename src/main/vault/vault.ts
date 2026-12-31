@@ -744,13 +744,14 @@ export class Vault {
     return to;
   }
 
-  /** Moves a document or folder to the vault's trash; nothing is deleted. */
-  async trash(path: string): Promise<void> {
+  /** Moves a document or folder to the vault's trash; nothing is deleted. Returns its folder there. */
+  async trash(path: string): Promise<string> {
     const from = this.locate(path);
     const to = join(this.root, OWN_FOLDER, "trash", new Date().toISOString().replace(/[:.]/g, "-"), path);
     await stat(from);
     await mkdir(dirname(to), { recursive: true });
     await renameWithRetry(from, to);
+    return to;
   }
 
   /** Where a document is in the vault's trash, for `takeBack`; the one deleted last, if there are several. */
@@ -774,7 +775,28 @@ export class Vault {
     await mkdir(this.locateFolder(folder), { recursive: true });
     const path = await this.freeFor(folder, name);
     await renameWithRetry(from, this.locate(path));
-    return path;
+    return this.asOnDisk(path);
+  }
+
+  /** Whether `Uni` and `uni` are the same folder in this vault, as on Windows. */
+  ignoresCapitals(): Promise<boolean> {
+    return (this.capitals ??= Promise.all([OWN_FOLDER, OWN_FOLDER.toUpperCase()].map((name) => stat(join(this.root, name)).then(({ ino }) => ino, () => null))).then(([own, other]) => {
+      if (own === null) this.capitals = undefined; // nothing to tell it by yet
+      return own !== null && own === other;
+    }));
+  }
+  private capitals: Promise<boolean> | undefined;
+
+  /** A path with the capitals its folders really have. */
+  async asOnDisk(path: string): Promise<string> {
+    if (!(await this.ignoresCapitals())) return path;
+    let found = "";
+    for (const part of path.split("/")) {
+      const names = await readdir(this.locateFolder(found)).catch(() => [] as string[]);
+      const name = names.includes(part) ? part : (names.find((name) => nameKey(name) === nameKey(part)) ?? part);
+      found = found ? `${found}/${name}` : name;
+    }
+    return found;
   }
 
   /** Whether something in its folder has this name, as Windows sees it. */
