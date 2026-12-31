@@ -5,8 +5,8 @@ import { openPdf, UnusablePdf, type PdfFile, type PdfSource } from "./pdfFile";
 const FIRST_PART = 64 * 1024;
 /**
  * pdf.js keeps fonts and full-size pictures of the pages it drew, 200 MB with
- * large scans, and only gives them back when the file is closed. Opening it
- * again takes about a tenth of a second.
+ * large scans, and only gives them back when the file is closed. The next jump
+ * takes 0.1 to 0.2 s longer then, and up to 0.5 s with large scans on Windows.
  */
 const IDLE_MS = 4000;
 
