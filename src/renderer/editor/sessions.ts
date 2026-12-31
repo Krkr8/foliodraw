@@ -2,8 +2,9 @@ import { hashElementsVersion, restoreElements } from "@excalidraw/excalidraw";
 import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import type { BinaryFiles } from "@excalidraw/excalidraw/types";
 import { keepDeleted } from "../../shared/keepDeleted";
-import { updateMarks } from "../../shared/marks";
+import { isSlim, updateMarks } from "../../shared/marks";
 import { mergePages, withLost } from "../../shared/mergePages";
+import { withoutOldShapes } from "../../shared/oldShapes";
 import { inOrder } from "../../shared/orderKeys";
 import { restoreVersion } from "../../shared/restoreVersion";
 import { mergeHeads } from "../../shared/stamped";
@@ -21,8 +22,13 @@ import { createSaver, type SaveState } from "./saver";
  * until its last change is saved.
  */
 
-/** Fills in what a file from another version or program leaves out. */
-export const read = (elements: readonly ExcalidrawElement[]) => withFullEnds(restoreElements(inOrder(elements), null));
+/** Deleted shapes stay whole this long, for undoing and for others who change them at the same time. */
+const WHOLE_MS = 90 * 24 * 60 * 60_000;
+
+const isWhole = (element: ExcalidrawElement) => !isSlim(element);
+
+/** Fills in what a file from another version or program leaves out. Without shapes that were deleted long ago: the canvas can't use them. */
+export const read = (elements: readonly ExcalidrawElement[]) => withFullEnds(restoreElements(inOrder(elements).filter(isWhole), null));
 
 /** A shape as it was in a file, the way it looks on the canvas. */
 const asShown = (shape: ExcalidrawElement) => read([shape])[0] ?? shape;
@@ -105,8 +111,7 @@ export class Session {
     page: PageFile,
     private rev: string,
   ) {
-    this.page = page;
-    this.noted = this.saved = page;
+    this.noted = this.saved = this.page = withoutOldShapes(page, Date.now() - WHOLE_MS);
   }
 
   get name(): string {
@@ -259,7 +264,7 @@ export class Session {
   /** Puts what another device or program wrote together with what's here. */
   private async combine(page: PageFile): Promise<void> {
     const files = this.canvas ? await this.images.load(this.path, page.elements, this.canvas.files()) : [];
-    const remote = withColorNoted({ ...page, elements: read(page.elements) }, this.saved);
+    const remote = withColorNoted({ ...page, elements: [...read(page.elements), ...page.elements.filter(isSlim)] }, this.saved);
     if (this.canvas) await penUp();
     // Read the canvas only now: it may have changed while the images were loading.
     const { canvas } = this;
@@ -275,7 +280,7 @@ export class Session {
       const inUse = new Set([editingTextElement?.id, resizingElement?.id, newElement?.id]);
       const here = new Map(before.elements.filter(({ id }) => inUse.has(id)).map((element) => [element.id, element]));
       const both = here.size ? merged.elements.map((element) => here.get(element.id) ?? element) : merged.elements;
-      const elements = canvas.adopt(both);
+      const elements = canvas.adopt(both.filter(isWhole));
       const { viewBackgroundColor } = merged.appState;
       this.page = { ...merged, elements: keepDeleted(both, elements) };
       canvas.addFiles(files);
@@ -294,7 +299,7 @@ export class Session {
     await vault.keepVersion(this.page);
     canvas.addFiles(await this.images.load(this.path, version.elements, canvas.files()));
     const now = keepDeleted(this.page.elements, canvas.elements());
-    const elements = canvas.adopt(restoreVersion(now, read(version.elements)));
+    const elements = canvas.adopt(restoreVersion(now, read(version.elements)).filter(isWhole));
     const { viewBackgroundColor } = version.appState;
     canvas.show(elements, viewBackgroundColor, true);
     this.changed(elements, viewBackgroundColor, canvas.files());

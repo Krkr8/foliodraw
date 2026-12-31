@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { parsePage } from "../../src/shared/checkPage";
+import { updateMarks } from "../../src/shared/marks";
 import { mergePages } from "../../src/shared/mergePages";
+import { withoutOldShapes } from "../../src/shared/oldShapes";
+import { restoreVersion } from "../../src/shared/restoreVersion";
 import type { PageFile } from "../../src/shared/types";
 import { edit, get, label, page, shape, visible } from "./merging";
 
@@ -162,4 +166,48 @@ it("says what the two sides disagree on only if both changed it since they last 
   const b = edit(a, B, { 1: { x: 9 } });
   expect(both(a, b, a).lost).toEqual([]);
   expect(both(edit(a, A, { 1: { x: 6 } }), b, a).lost).toHaveLength(1);
+});
+
+describe("shapes that were deleted long ago", () => {
+  const points = Array.from({ length: 300 }, (_, i) => [i, i % 7]);
+  const start = page(shape("1", { type: "freedraw", points }), shape("2"));
+  const erased = edit(edit(start, A, { 1: { strokeColor: "red" } }), A, { 1: { isDeleted: true } });
+  const slim = withoutOldShapes(erased, Infinity);
+
+  it("keep only what sync needs, and older versions of FolioDraw can still read them", () => {
+    expect(JSON.stringify(slim.elements[0]).length).toBeLessThan(200);
+    expect(slim.elements[1]).toBe(erased.elements[1]);
+    expect(parsePage(JSON.stringify(slim)).elements).toHaveLength(2);
+    expect(withoutOldShapes(slim, Infinity)).toBe(slim);
+  });
+
+  it("stay as they are until then, and if someone may still need them", () => {
+    expect(withoutOldShapes(erased, 0)).toBe(erased);
+    expect(withoutOldShapes(start, Infinity)).toBe(start);
+    // Two devices cut the same stroke: the pieces that aren't shown could still be needed.
+    const cut = (device: number, piece: string) => edit(start, device, { 1: { isDeleted: true, customData: { cutBy: piece } }, [piece]: { type: "freedraw", points, customData: { cut: { id: piece, of: "1", as: piece } } } });
+    const { page: merged } = both(cut(A, "3"), cut(B, "4"));
+    const hidden = merged.elements.find(({ id, isDeleted }) => id !== "1" && isDeleted)!;
+    const after = withoutOldShapes(merged, Infinity);
+    expect(get(after, hidden.id)).toBe(hidden);
+    expect(get(after, "1").customData).toEqual(get(merged, "1").customData);
+    expect(get(after, "1").points).toEqual([]);
+  });
+
+  it("stay small if another device still has all of it", () => {
+    const { page: merged } = both(slim, erased);
+    expect(merged).toEqual(slim);
+    expect(visible(both(slim, start).page)).toEqual(["2"]);
+  });
+
+  it("come back whole if someone changed them without knowing", () => {
+    const { page: merged } = both(slim, edit(start, B, { 1: { x: 70 } }));
+    expect(get(merged, "1")).toMatchObject({ isDeleted: false, x: 70, points, strokeColor: "black" });
+  });
+
+  it("come back whole from an earlier version, and that wins against what others still have", () => {
+    const back = updateMarks(slim, { ...slim, elements: restoreVersion(slim.elements, start.elements) }, B);
+    expect(get(both(back, slim).page, "1")).toMatchObject({ isDeleted: false, points, strokeColor: "black" });
+    expect(get(both(back, erased).page, "1")).toMatchObject({ isDeleted: false, points, strokeColor: "black" });
+  });
 });
