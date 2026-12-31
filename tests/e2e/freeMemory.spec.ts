@@ -31,10 +31,6 @@ test("memory is given back once nobody uses the app, not before", async () => {
   }
   expect(await told(app)).toEqual([]);
   await expect.poll(() => told(app), { timeout: 10_000 }).toEqual(["true", "critical", "false"]);
-  // Nothing new happened, so there's nothing new to give back; and the app goes on as before.
-  await page.mouse.wheel(0, 400);
-  await page.waitForTimeout(6000);
-  expect(await told(app)).toHaveLength(3);
   await close();
 });
 

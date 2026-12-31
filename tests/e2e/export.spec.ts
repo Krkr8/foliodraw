@@ -169,22 +169,29 @@ test("Arabic text in a PDF can be searched and copied", async () => {
   const { page } = app;
   // A test is faster than anyone: it types before the font is there.
   await expect.poll(() => page.evaluate(() => ["x = 2", "سلام"].every((text) => document.fonts.check("20px Excalifont", text)))).toBe(true);
-  const lines = ["سلام", "مرحبا بالعالم", "المعادلة x = 2 مهمة 123", "الإسلام", "پژوهش گچ", "שלום עולם", "Hello office"];
-  for (const [i, text] of lines.entries()) {
-    await page.keyboard.press("t");
-    await page.mouse.click(700, 180 + i * 60);
-    await page.keyboard.insertText(text);
-    await page.keyboard.press("Escape");
+  const lines = ["سلام", "مرحبا بالعالم", "المعادلة x = 2 مهمة 123", "الإسلام", "نعم أنا من لبنان", "لا في إلى على", "پژوهش گچ", "کتاب‌های می‌روم كتاب", "שלום עולם", "Hello office"];
+  // The handwriting font, and one without Arabic letters: they come from the computer's own fonts.
+  for (const [column, fontFamily] of [5, 6].entries()) {
+    await page.evaluate((currentItemFontFamily) => window.__excalidraw.updateScene({ appState: { currentItemFontFamily } }), fontFamily);
+    for (const [i, text] of lines.entries()) {
+      await page.keyboard.press("t");
+      await page.mouse.click(600 + column * 350, 150 + i * 55);
+      await page.keyboard.insertText(text);
+      await page.keyboard.press("Escape");
+    }
   }
   const text = (await readPdf(await exportAs(app, "PDF"))).text.join("").normalize("NFKC");
-  for (const word of lines.flatMap((line) => line.split(" "))) expect.soft(text).toContain(word.normalize("NFKC"));
+  // In fonts of the computer, the sign inside of Persian words can be a text of its own, and some readers drop it.
+  for (const word of new Set(lines.flatMap((line) => line.split(" ")))) expect.soft(text.split(word.normalize("NFKC")).length - 1, word).toBeGreaterThanOrEqual(word.includes("\u200c") ? 1 : 2);
   await app.close();
 });
 
-test("the handwriting font is ready before the first text, which would get the wrong size otherwise", async () => {
+test("the fonts are ready before the first text, which would get the wrong size otherwise", async () => {
   for (const options of [{}, { notebook: 1 }]) {
     const { page, close } = await launchApp(options);
-    await expect.poll(() => page.evaluate(() => ["x = 2", "سلام"].map((text) => document.fonts.check("20px Excalifont", text)))).toEqual([true, true]);
+    const missing = () =>
+      page.evaluate(() => ["Excalifont", "Nunito", "Lilita One", "Comic Shanns"].flatMap((family) => ["x = 2", "źdźbło", "Привет", "γειά", "سلام"].filter((text) => !document.fonts.check(`20px "${family}"`, text)).map((text) => `${family}: ${text}`)));
+    await expect.poll(missing).toEqual([]);
     await close();
   }
 });

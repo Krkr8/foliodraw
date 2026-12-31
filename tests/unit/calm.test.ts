@@ -6,7 +6,7 @@ let calm: ReturnType<typeof createCalm>;
 beforeEach(() => {
   vi.useFakeTimers({ now: 0 });
   times = [];
-  calm = createCalm(() => times.push(Date.now() / 1000));
+  calm = createCalm(() => times.push(performance.now() / 1000));
 });
 afterEach(() => vi.useRealTimers());
 const wait = (seconds: number) => vi.advanceTimersByTime(seconds * 1000);
@@ -44,4 +44,14 @@ it("leaves half a minute between two times", () => {
   calm.worked();
   wait(60);
   expect(times).toEqual([5, 35, 71]);
+});
+
+it("waits as long as a pen or a finger is held down", () => {
+  calm.worked();
+  calm.touched(true);
+  wait(60);
+  expect(times).toEqual([]);
+  calm.touched();
+  wait(60);
+  expect(times).toEqual([65]);
 });
