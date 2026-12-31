@@ -35,7 +35,10 @@ export function ExportDialog({ source, onClose }: { source: ExportSource; onClos
     setProblem("This couldn't be exported.");
     try {
       const { name, content, unread = [], unwritten = [], beside = [], asPictures = false } = await source.make(format, { background, onlySelected, onlyPage }, setPage, signal);
-      if (signal.aborted) return;
+      if (signal.aborted) {
+        if (!(content instanceof Uint8Array)) await window.folio.pdf.discard(content);
+        return;
+      }
       setProblem("This couldn't be saved. Try another folder.");
       if (await window.folio.saveAs(name, content)) {
         const notes: string[] = [];

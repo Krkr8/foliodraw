@@ -85,6 +85,12 @@ function digestNow(file: string): string | null {
   }
 }
 
+/** They come from the window, and a wrong one would make a document that can't be shown. */
+function checkSizes(sizes: readonly PageSize[]) {
+  if (!sizes.length) throw new Error("That PDF has no pages");
+  for (const { width, height } of sizes) if (![width, height].every((side) => Number.isFinite(side) && side > 0)) throw new Error("A page of that PDF has no usable size");
+}
+
 /**
  * The user's folder of documents. Paths are relative to it, with `/` between
  * names on every system. Methods that change a path return the new one.
@@ -212,7 +218,7 @@ export class Vault {
    * for each of its pages. Nobody typed the name, so it's changed if it can't be used.
    */
   async importPdf(parent: string, name: string, source: Uint8Array | string, sizes: readonly PageSize[]): Promise<string> {
-    if (!sizes.length) throw new Error("That PDF has no pages");
+    checkSizes(sizes);
     const path = await this.freeFor(parent, usableName(name, "PDF"));
     const document = this.newDocument("pdf", sizes[0]);
     await this.make(parent, path, document, async (temp) => {
@@ -463,6 +469,7 @@ export class Vault {
 
   /** Adds a page for each page of a PDF, after another page or first. They come first in the result; others may have moved. */
   async insertPdf(docPath: string, after: string | null, source: Uint8Array | string, sizes: readonly PageSize[]): Promise<PageChange[]> {
+    checkSizes(sizes);
     return this.inTurn(docPath, async () => {
       const { document, pages } = await this.open(docPath);
       if (!document.notebook) throw new Error("That isn't a notebook");

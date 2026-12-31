@@ -49,6 +49,8 @@ export function registerIpc({ settings, library, updater, vaults }: { settings: 
     return finishPdf({ parts, title, pages: over.pages.map(({ pdf, printed, ink }) => ({ printed, ink, ...(pdf && { original: { path: paths.get(pdf.file)!, page: pdf.page, of: pdf.of } }) })) });
   });
 
+  handle("pdf:discard", (finished: FinishedPdf) => takeFinished(finished, null));
+
   handle("library:get", () => library.get());
   handle("library:set", (items: unknown[]) => library.set(items));
 

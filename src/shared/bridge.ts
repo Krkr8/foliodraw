@@ -60,6 +60,8 @@ export interface FolioBridge {
     print(pages: PrintPage[]): Promise<Uint8Array>;
     /** One PDF from everything that was printed for it, in the same order; with `over`, also from the pages of a document's PDFs. */
     finish(parts: Uint8Array[], title: string, over?: { docPath: string; pages: FinalPdfPage[] }): Promise<FinishedPdf>;
+    /** Throws one away that nobody will save. */
+    discard(finished: FinishedPdf): Promise<void>;
   };
   /** Excalidraw's shape library. */
   library: {

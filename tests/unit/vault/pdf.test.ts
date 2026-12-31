@@ -24,6 +24,18 @@ const sizes = [
   { width: 300, height: 400 },
 ];
 
+it("takes only sizes a page can have, and leaves nothing behind otherwise", async () => {
+  const path = await vault.createDocument("", "Notes", "notebook");
+  for (const width of [NaN, Infinity, 0, -5, "794", null]) {
+    const wrong = [sizes[0]!, { width, height: 100 } as never];
+    await expect(vault.importPdf("", "Slides", bytes, wrong)).rejects.toThrow("size");
+    await expect(vault.insertPdf(path, null, bytes, wrong)).rejects.toThrow("size");
+  }
+  expect(await readdir(root)).toEqual(["Notes.folio"]);
+  expect(await readdir(join(root, path, "assets")).catch(() => [])).toEqual([]);
+  expect((await vault.open(path)).pages).toHaveLength(1);
+});
+
 describe("importing a PDF", () => {
   it("makes a page for each of the file's pages, and stores the file once", async () => {
     const path = await vault.importPdf("", "Slides", bytes, sizes);

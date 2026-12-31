@@ -1,6 +1,6 @@
 import { PDFDocument } from "@cantoo/pdf-lib";
 import { expect, test, type Page } from "@playwright/test";
-import { writeFile } from "node:fs/promises";
+import { readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { makePdf, type TestPage } from "../pdfs";
 import { launchApp, tempDir, type LaunchedApp } from "./app";
@@ -136,4 +136,30 @@ test("a PDF that can't be taken apart is exported as pictures, and the app says 
   await look(page, { zoom: { value: 0.6 }, scrollY: -(A4.height + 100) + 200 });
   await linesUp(page, 2, PLACE, "blue");
   await app.close();
+});
+
+test("a cancelled export leaves nothing in the temporary folder", async () => {
+  const launched = await launchApp({ pdf: await pdf([{}, {}], [A4, A4]) });
+  const { app, page, close } = launched;
+  // It's cancelled at the last moment, while the parts are put together.
+  await app.evaluate(({ ipcMain }) => {
+    const { _invokeHandlers } = ipcMain as unknown as { _invokeHandlers: Map<string, (...args: unknown[]) => Promise<unknown>> };
+    const finish = _invokeHandlers.get("pdf:finish")!;
+    ipcMain.removeHandler("pdf:finish");
+    ipcMain.handle("pdf:finish", async (...args) => {
+      const finished = await finish(...args);
+      await new Promise<void>((done) => Object.assign(globalThis, { letGo: done }));
+      return finished;
+    });
+  });
+  const folder = await app.evaluate(({ app }) => `${app.getPath("temp")}/foliodraw-export-${process.pid}`);
+  const left = () => readdir(folder).catch(() => []);
+  await page.getByTestId("main-menu-trigger").click();
+  await page.getByText("Export…").click();
+  await page.getByRole("dialog", { name: "Export" }).getByRole("button", { name: "Save" }).click();
+  await expect.poll(async () => (await left()).length).toBe(1);
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await app.evaluate(() => (globalThis as unknown as { letGo(): void }).letGo());
+  await expect.poll(left).toEqual([]);
+  await close();
 });
