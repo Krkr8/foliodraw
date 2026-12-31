@@ -6,7 +6,7 @@ const APART_MS = 30_000;
 export interface Calm {
   /** Something went on that leaves a lot behind in memory. */
   worked(): void;
-  /** Someone uses the app, and may be holding something down. This runs for every movement of the pen. */
+  /** Someone uses the app. Says if a pen, finger or button is down, when that may have changed. This runs for every movement of the pen. */
   touched(isHeld?: boolean): void;
 }
 
@@ -29,7 +29,7 @@ export function createCalm(onCalm: () => void): Calm {
       last = performance.now();
       timer ??= setTimeout(look, QUIET_MS);
     },
-    touched(isHeld = false) {
+    touched(isHeld = held) {
       held = isHeld;
       last = performance.now();
     },

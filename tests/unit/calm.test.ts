@@ -50,8 +50,10 @@ it("waits as long as a pen or a finger is held down", () => {
   calm.worked();
   calm.touched(true);
   wait(60);
-  expect(times).toEqual([]);
-  calm.touched();
+  calm.touched(); // a key, with the pen still down
   wait(60);
-  expect(times).toEqual([65]);
+  expect(times).toEqual([]);
+  calm.touched(false);
+  wait(60);
+  expect(times).toEqual([125]);
 });
