@@ -2,8 +2,8 @@
 
 ## 0.3.2
 
-- **Fixed:** Arabic, Persian and Hebrew text in exported PDFs can be searched and copied. Before, many words weren't found, in some PDF readers none at all.
-- **Fixed:** a text that was pasted right after FolioDraw started could get a box that was too narrow, and exports cut it off.
+- **Fixed:** Arabic, Persian and Hebrew text in exported PDFs can be searched and copied. In the handwriting font, Edge, Chrome and Brave found only half of our test words before, and now they find nine of ten. Words with vowel marks, and signs like ﷺ, still depend on the PDF reader.
+- **Fixed:** the first text you pasted could get a box that was too narrow, and exports cut it off.
 
 ## 0.3.1
 
