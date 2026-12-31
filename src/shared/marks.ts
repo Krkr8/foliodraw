@@ -177,7 +177,7 @@ export function updateMarks(before: PageFile, now: PageFile, device: number, asS
       continue;
     }
     if (was === shape || (was.version === shape.version && was.versionNonce === shape.versionNonce && was.index === shape.index && was.isDeleted === shape.isDeleted)) continue;
-    const shown = isSlim(was) ? was : (asShown(was as unknown as ExcalidrawElement) as unknown as Shape);
+    const shown = asShown(was as unknown as ExcalidrawElement) as unknown as Shape;
     const state = readMarks(was, shapes.get(shape.id));
     state.version = shape.version;
     let isTouched = false;

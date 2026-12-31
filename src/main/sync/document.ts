@@ -1,10 +1,12 @@
-import { mkdir, readdir, readFile, rename, rm, stat } from "node:fs/promises";
+import { readdir, readFile, rename, rm, stat } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import { checkHead, parsePage } from "../../shared/checkPage";
 import { mergePages, withLost } from "../../shared/mergePages";
+import { covers, type Counts } from "../../shared/marks";
 import type { PageFile } from "../../shared/types";
+import { makeFolderIn } from "../vault/atomicWrite";
 import { isId } from "../vault/ids";
 import type { Vault } from "../vault/vault";
 import { isAssetName, type DocumentCopy, type Listing } from "./copies";
@@ -114,11 +116,46 @@ export class DocumentFiles {
 
   /** Notes what other devices have. Their pages are taken over in `exchange`. */
   add(copies: ReadonlyMap<string, DocumentCopy>) {
-    for (const [device, { pages, lists, assets }] of copies) {
+    for (const [device, { pages, lists, assets, cleared }] of copies) {
       const before = this.details.theirs[device];
       const open = Object.keys(pages).filter((id) => !before || before.pages[id] !== pages[id] || before.open.includes(id));
-      this.details.theirs[device] = { pages, lists, assets, open };
+      this.details.theirs[device] = { pages, lists, assets, open, ...(cleared && { cleared }) };
     }
+  }
+
+  /**
+   * Lists and assets are uploaded by one device for all. If somebody took them
+   * out since they were noted, whoever has them uploads them again.
+   */
+  noteCleared(cleared: Counts = {}) {
+    if (covers(this.details.cleared ?? {}, cleared)) return;
+    this.details.cleared = cleared;
+    this.details.mine = { ...this.details.mine, lists: {}, assets: {} };
+  }
+  private isUpToDate = (copy: { cleared?: Counts }) => covers(copy.cleared ?? {}, this.details.cleared ?? {});
+
+  /** For a document that's in the trash since long ago: notes that nothing of it is in the storage. `remove` makes that true, once the others can know. */
+  async clear(cleared: Counts): Promise<boolean> {
+    const { details, docId } = this;
+    if (details.toRemove) return true;
+    // After it lost its notes, this device's own earlier copy is like another one's.
+    const uploads = [details.mine, ...(details.theirs[this.device] ? [details.theirs[this.device]!] : [])];
+    const all = (inside: "pages" | "lists" | "assets") => [...new Set(uploads.flatMap((listing) => Object.keys(listing[inside])))];
+    const own = all("pages").map((id) => `pages/${docId}/${id}/${this.device}.json`);
+    const shared = [...all("lists").map((id) => `lists/${docId}/${id}.json`), ...all("assets").map((name) => `assets/${docId}/${name}`)];
+    if (!own.length && !shared.length) return false;
+    details.toRemove = [...own, ...shared];
+    details.mine = { pages: {}, lists: {}, assets: {} };
+    delete details.theirs[this.device];
+    details.cleared = cleared;
+    await this.state.saveDetails(docId, details);
+    return true;
+  }
+  async remove() {
+    await each(this.details.toRemove ?? [], AT_ONCE, (key) => this.storage.remove(key));
+    delete this.details.toRemove;
+    await this.state.removeBases(this.docId);
+    await this.state.saveDetails(this.docId, this.details);
   }
 
   /** Takes over what's new in the storage, then uploads what's new here. */
@@ -131,7 +168,7 @@ export class DocumentFiles {
       // What this device uploaded before it lost its notes is its own.
       const own = this.details.theirs[this.device];
       if (own && !own.open.length) {
-        const here = (names: Record<string, string>, inside: string) => Object.fromEntries(Object.entries(names).filter(([name]) => this.details.files[`${inside}/${name}`]));
+        const here = (names: Record<string, string>, inside: string) => (this.isUpToDate(own) ? Object.fromEntries(Object.entries(names).filter(([name]) => this.details.files[`${inside}/${name}`])) : {});
         this.details.mine = { pages: { ...own.pages, ...this.details.mine.pages }, lists: { ...here(own.lists, "lists"), ...this.details.mine.lists }, assets: { ...here(own.assets, "assets"), ...this.details.mine.assets } };
         delete this.details.theirs[this.device];
       }
@@ -168,7 +205,7 @@ export class DocumentFiles {
       AT_ONCE,
       async ([name, digest]) => {
         const [inside, own] = name.split("/") as [string, string];
-        await mkdir(join(folder, inside), { recursive: true });
+        await makeFolderIn(folder, inside);
         const temp = join(folder, inside, `.${randomUUID()}.tmp`);
         try {
           const key = `${inside}/${this.docId}/${own}`;
@@ -208,9 +245,14 @@ export class DocumentFiles {
         const key = `pages/${this.docId}/${pageId}/${device}.json`;
         if (files[`pages/${pageId}.json`]?.[2] !== digest && this.state.damaged[key] !== digest) {
           const bytes = await this.storage.read(key);
-          if (!bytes || digestOf(bytes) !== digest) {
-            if (device === this.device && !theirs[device]) delete mine.pages[pageId]; // someone took it away
-            else outcome.waiting++; // it's still on its way, or already newer than the list that says so
+          const isOwn = device === this.device;
+          if (!bytes || (digestOf(bytes) !== digest && !isOwn)) {
+            if (!isOwn) outcome.waiting++; // it's still on its way, or already newer than the list that says so
+            else {
+              // Someone took it away, and nobody else could bring it.
+              delete (theirs[device] ?? mine).pages[pageId];
+              done.push(device);
+            }
             continue;
           }
           const page = this.parse(bytes, pageId);
@@ -294,7 +336,7 @@ export class DocumentFiles {
       return "conflict" in result ? null : result.rev;
     }
     const text = JSON.stringify(page);
-    await mkdir(join(folder, "pages"), { recursive: true });
+    await makeFolderIn(folder, "pages");
     await writeQuickly(join(folder, "pages", `${page.folio.id}.json`), text);
     return digestOf(text);
   }
@@ -311,7 +353,7 @@ export class DocumentFiles {
         const [inside, own] = name.split("/") as ["lists" | "assets", string];
         const id = inside === "lists" ? own.slice(0, -".json".length) : own;
         if (mine[inside][id]) return;
-        if (!others.some((copy) => copy[inside][id])) {
+        if (!others.some((copy) => copy[inside][id] && this.isUpToDate(copy))) {
           await this.storage.write(`${inside}/${this.docId}/${own}`, { path: join(folder, name) });
           outcome.hasNews = true;
           await this.step();

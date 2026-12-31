@@ -197,6 +197,8 @@ describe("shapes that were deleted long ago", () => {
   it("stay small if another device still has all of it", () => {
     const { page: merged } = both(slim, erased);
     expect(merged).toEqual(slim);
+    const untouched = edit(start, A, { 1: { isDeleted: true } });
+    expect(both(withoutOldShapes(untouched, Infinity), untouched).page).toEqual(withoutOldShapes(untouched, Infinity));
     expect(visible(both(slim, start).page)).toEqual(["2"]);
   });
 

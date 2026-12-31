@@ -359,6 +359,28 @@ describe("deleting a document", () => {
     for (const device of [a, slow]) expect(await shapesOn(device, path)).toEqual(expect.arrayContaining(["fromA", "fromB"]));
   });
 
+  it("while an image for it is coming in leaves nothing at its place", async () => {
+    await a.vault.addAsset(path, "image-1", "image/png", new Uint8Array([1, 2, 3]));
+    await draw(a, path, { i: { type: "image", fileId: "image-1" } });
+    await a.sync.now();
+    const real = folderStorage(world.shared);
+    let isFirst = true;
+    const slow = await world.device("bert", {
+      ...real,
+      read: async (key) => {
+        if (key.startsWith("documents/") && isFirst) await b.vault.trash(path);
+        if (key.startsWith("documents/")) isFirst = false;
+        return real.read(key);
+      },
+    });
+    await slow.sync.now();
+    expect(isFirst).toBe(false);
+    expect(await readdir(b.root)).toEqual([".foliodraw"]);
+    await settle(slow, a);
+    expect(await paths(slow)).toEqual([path]);
+    expect(await seen(slow)).toEqual(await seen(a));
+  });
+
   it("can be taken back by moving it out of the trash", async () => {
     await a.vault.trash(path);
     await settle(a, b);
@@ -367,6 +389,74 @@ describe("deleting a document", () => {
     await settle(b, a);
     expect(await paths(a)).toEqual(["Back.folio"]);
     expect(await shapesOn(a, "Back.folio")).toEqual(["s"]);
+  });
+
+  describe("long ago", () => {
+    let c: Device;
+    beforeEach(async () => {
+      await a.vault.addAsset(path, "image-1", "image/png", new Uint8Array([1, 2, 3]));
+      await draw(a, path, { i: { type: "image", fileId: "image-1" } });
+      await draw(b, path, { fromB: {} });
+      c = await world.device("cleo");
+      await settle(a, b, c);
+      await a.vault.trash(path);
+      await settle(a, b);
+    });
+    const left = async () => Object.keys(await contents(world.shared)).filter((name) => !/^(devices|documents)\//.test(name));
+    const wait = (days: number, ...devices: Device[]) => {
+      for (const { id } of devices) world.ahead[id] = days;
+      return settle(...devices);
+    };
+
+    it("leaves nothing large in the storage, and the trash as it is", async () => {
+      await wait(89, a, b);
+      expect((await left()).length).toBeGreaterThan(1);
+      await wait(91, a, b);
+      expect(await left()).toEqual([]);
+      expect([await trashed(a), await trashed(b)].map(({ length }) => length)).toEqual([1, 1]);
+      const before = await writtenAt(world.shared);
+      await settle(a, b);
+      expect(await writtenAt(world.shared)).toEqual(before);
+    });
+
+    it.each([["after everyone cleaned up", ["anna", "bert"]], ["when only one had cleaned up", ["anna"]], ["when a wrong clock was early", ["bert"]]])("comes back whole for someone who had written in it all that time: %s", async (_name, who) => {
+      await wait(91, ...[a, b].filter(({ id }) => who.includes(id)));
+      await draw(c, path, { fromC: {} });
+      await settle(c, a, b);
+      const d = await world.device("dora");
+      await settle(d, a, b, c);
+      for (const device of [a, b, c, d]) {
+        expect(await shapesOn(device, path)).toEqual(["fromB", "fromC", "i", "s"]);
+        expect((await device.vault.readAsset(path, "image-1")).bytes).toEqual(new Uint8Array([1, 2, 3]));
+        expect(device.sync.status).toEqual({ state: "done", waiting: 0, damaged: 0 });
+      }
+      expect(await seen(d)).toEqual(await seen(a));
+    });
+
+    it("comes back also on a computer that had lost its notes in between", async () => {
+      await rm(join(a.root, ".foliodraw", "sync"), { recursive: true });
+      a = await world.device("anna");
+      await settle(a);
+      await wait(91, a, b);
+      expect(await left()).toEqual([]);
+      await draw(c, path, { fromC: {} });
+      await settle(c, a, b);
+      for (const device of [a, b, c]) {
+        expect(await shapesOn(device, path)).toEqual(["fromB", "fromC", "i", "s"]);
+        expect(device.sync.status).toEqual({ state: "done", waiting: 0, damaged: 0 });
+      }
+    });
+
+    it("comes back whole even if the others emptied their trash", async () => {
+      await wait(91, a, b);
+      for (const { root } of [a, b]) await rm(join(root, ".foliodraw", "trash"), { recursive: true });
+      await draw(c, path, { fromC: {} });
+      await settle(c, a, b);
+      for (const device of [a, b, c]) {
+        expect(await shapesOn(device, path)).toEqual(["fromB", "fromC", "i", "s"]);
+        expect((await device.vault.readAsset(path, "image-1")).bytes).toEqual(new Uint8Array([1, 2, 3]));
+      }
+    });
   });
 
   it("isn't what an unreadable document means", async () => {

@@ -109,7 +109,9 @@ FolioDraw has no server and learns nothing about its users. It asks Google only 
 
 All devices must end up with the same page whatever order they sync in. This gets randomized tests with three devices.
 
-**Deletion marks** are cleared once they are 90 days old and every active device has seen them. A device that hasn't synced for 90 days is no longer active. When it returns, its changes are uploaded as a separate copy instead of merged.
+**Deletion marks** stay, but lose their weight: 90 days after a shape was deleted, only its id, version and counters are left (under 200 bytes instead of often several thousand). So no device has to confirm anything, a wrong clock can't bring anything back, and a device can return after any time and its changes are merged as usual.
+
+**Deleted documents** leave the storage after 90 days: each device removes what it uploaded for them and counts that in the document's details. If someone who was away had written in such a document, it comes back, and whoever still has its files (in the vault or in the vault's trash) uploads them again. Deleted pages stay, so they can be brought back at any time.
 
 **Storage is replaceable.** The sync code talks to a small interface (list, read, write, delete). Google Drive is one version. The other is **any folder**, for people who prefer Syncthing, Nextcloud or Dropbox. It needs no sign-in, and tests use it too.
 

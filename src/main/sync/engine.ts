@@ -17,6 +17,8 @@ import { digestOf, each, StorageProblem, type Storage } from "./storage";
 const DOCUMENTS_AT_ONCE = 4;
 /** After this long, everything is looked at again, in case the system didn't say that something changed. */
 const LOOK_AGAIN_MS = 10 * 60_000;
+/** The files of a deleted document leave the storage after this long. If it comes back later, whoever has it uploads it again. */
+const TRASHED_MS = 90 * 24 * 60 * 60_000;
 
 export interface SyncOptions {
   /** Paths in the vault that sync changed. */
@@ -27,6 +29,7 @@ export interface SyncOptions {
   beforeTrash?: (path: string) => Promise<void>;
   trashed?: (path: string) => void;
   onStatus?: (status: SyncStatus) => void;
+  now?: () => number;
 }
 
 export interface Timing {
@@ -249,6 +252,7 @@ class Round {
     const devices = await this.storage.devices();
     if (this.state.uploaded && !devices.some(({ id }) => id === this.device)) throw new StorageProblem("What this computer had synced isn't there any more. Turn sync off and on again to start over.");
     const { documents } = this.state;
+    this.noteTrashed();
     const isQuiet =
       paths?.size === 0 && !this.state.isNew && devices.every(({ id, version }) => id === this.device || this.state.devices[id]?.version === version) && !Object.values(documents).some(({ isOpen }) => isOpen) && !this.news().length && !this.toDo().length && this.isUploaded();
     if (isQuiet) return this.tell({ state: "done", problem: undefined, waiting: 0 });
@@ -262,8 +266,13 @@ class Round {
     for (const work of this.work.values()) await this.takeBack(work);
     await this.exchange(again);
     await this.putAway(again);
+    const old = await this.clearOld();
     await this.state.save();
     await this.uploadCopies();
+    for (const { files, summary } of old) {
+      await files.remove();
+      summary.isCleared = true;
+    }
     if (!this.waiting && !this.problem) this.state.complete();
     await this.state.save();
     if (this.changed.length) this.options.changed?.([...new Set(this.changed)]);
@@ -419,8 +428,8 @@ class Round {
     });
     for (const [id, theirs] of [...copies].sort(([p], [q]) => (p < q ? -1 : 1))) {
       const first = [...theirs.values()][0]!.copy;
-      const { kind, createdAt, notebook, place, trashed, changes, seen } = first;
-      documents[id] ??= { info: { kind, createdAt, ...(notebook && { notebook }), place, trashed, changes, seen }, at: null, theirs: {} };
+      const { kind, createdAt, notebook, place, trashed, changes, seen, cleared } = first;
+      documents[id] ??= { info: { kind, createdAt, ...(notebook && { notebook }), place, trashed, changes, seen, ...(cleared && { cleared }) }, at: null, theirs: {} };
       const work = await this.open(id);
       for (const [device, { copy, digest }] of theirs) {
         work.copies.set(device, copy);
@@ -450,8 +459,37 @@ class Round {
     return Object.entries(this.state.documents).flatMap(([id, summary]) => {
       const { info, at, mine, isOpen } = summary;
       const isInPlace = info.trashed.v ? at === null : at !== null && isSamePlace(placeOf(at), info.place.v);
-      return isOpen || !isInPlace || !mine || this.copyChanged(id, summary) ? [{ id }] : [];
+      return isOpen || !isInPlace || !mine || this.isOld(summary) || this.copyChanged(id, summary) ? [{ id }] : [];
     });
+  }
+
+  private now = () => this.options.now?.() ?? Date.now();
+  private isOld = ({ trashedAt = Infinity, isCleared }: Summary) => !isCleared && this.now() - trashedAt > TRASHED_MS;
+
+  private noteTrashed() {
+    for (const summary of Object.values(this.state.documents)) {
+      if (summary.info.trashed.v && summary.at === null) summary.trashedAt = Math.min(summary.trashedAt ?? Infinity, this.now());
+      else {
+        delete summary.trashedAt;
+        delete summary.isCleared;
+      }
+    }
+  }
+
+  /** Notes that nothing of what's long in the trash is in the storage any more, and returns what has to be removed for that. */
+  private async clearOld(): Promise<Work[]> {
+    this.noteTrashed();
+    const old: Work[] = [];
+    for (const work of this.work.values()) {
+      const { summary, files, details } = work;
+      if (!this.isOld(summary)) continue;
+      const { cleared = {} } = summary.info;
+      if (await files.clear({ ...cleared, [this.number]: (cleared[this.number] ?? 0) + 1 })) {
+        summary.info = { ...summary.info, cleared: joinCounts(cleared, details.cleared) };
+        old.push(work);
+      } else summary.isCleared = true;
+    }
+    return old;
   }
 
   /** A document that comes back is taken from this device's own trash, with everything it had. */
@@ -471,6 +509,7 @@ class Round {
   /** Takes over and uploads what's in the documents. */
   private async exchange(again: (path: string) => void) {
     await each(this.work.values(), DOCUMENTS_AT_ONCE, async ({ id, summary, details, files, digests }) => {
+      files.noteCleared(summary.info.cleared);
       if (summary.info.trashed.v) {
         delete summary.isOpen;
         for (const key of Object.keys(this.state.damaged)) if (key.split("/")[1] === id) delete this.state.damaged[key];
@@ -480,6 +519,7 @@ class Round {
       }
       const path = summary.at;
       const { changes } = summary.info;
+      delete details.toRemove;
       try {
         const place: Place = path === null ? { folder: this.stagedFolder(id), path } : { folder: this.vault.locate(path), path };
         if (path === null) {

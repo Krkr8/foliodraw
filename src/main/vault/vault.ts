@@ -29,7 +29,7 @@ import type {
   TreeNode,
   Version,
 } from "../../shared/types";
-import { FileChanged, renameWithRetry, writeAtomic } from "./atomicWrite";
+import { FileChanged, makeFolderIn, renameWithRetry, writeAtomic } from "./atomicWrite";
 import { History } from "./history";
 import { checkId, isId } from "./ids";
 import { BadName, checkName, DOCUMENT_ENDING, nameKey, usableName } from "./names";
@@ -508,8 +508,7 @@ export class Vault {
       const { document, pages } = await this.open(docPath);
       if (!document.notebook) throw new Error("That isn't a notebook");
       const { positions, moved } = positionsAfter(pages, after, sizes.length);
-      const assets = join(this.locate(docPath), "assets");
-      await mkdir(assets, { recursive: true });
+      const assets = await makeFolderIn(this.locate(docPath), "assets");
       const file = await this.keepPdf(assets, source);
       const others = await this.reposition(docPath, moved);
       const added = this.pagesOf(document, file, sizes, positions);
@@ -695,10 +694,7 @@ export class Vault {
     const ending = IMAGE_ENDINGS[mime];
     if (!ending) throw new Error("That kind of image isn't supported");
     if (await this.findAsset(docPath, fileId)) return;
-    const folder = join(this.locate(docPath), "assets");
-    await mkdir(folder).catch((error) => {
-      if (error.code !== "EEXIST") throw error;
-    });
+    const folder = await makeFolderIn(this.locate(docPath), "assets");
     await writeAtomic(join(folder, `${checkId(fileId)}.${ending}`), bytes);
   }
 
