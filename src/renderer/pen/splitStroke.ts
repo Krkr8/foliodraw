@@ -156,7 +156,6 @@ export function splitStroke(stroke: ExcalidrawFreeDrawElement, path: readonly Po
         versionNonce: random(),
         updated: Date.now(),
         boundElements: null,
-        customData: { ...stroke.customData, splitFrom: stroke.customData?.splitFrom ?? stroke.id },
         x,
         y,
         width: right - left,

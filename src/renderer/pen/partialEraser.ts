@@ -23,6 +23,19 @@ const newer = <T extends ExcalidrawElement>(element: T, changes: Partial<T>): T 
   updated: Date.now(),
 });
 
+interface Cut {
+  id: string;
+  /** The stroke it was made in. */
+  of: string;
+}
+
+/**
+ * Notes where pieces come from. When two devices erase parts of one stroke,
+ * merging shows the pieces of one cut and not both. See `mergePages.ts`.
+ */
+const withCut = (pieces: ExcalidrawFreeDrawElement[], cut: Cut) =>
+  pieces.map((piece) => ({ ...piece, customData: { ...piece.customData, cut: { id: cut.id, of: cut.of, as: piece.id }, cutBy: undefined } }));
+
 /** Erases the touched parts of handwriting and leaves everything else alone. `size` is a radius in screen pixels. */
 export function createPartialEraser(host: HTMLElement, api: ExcalidrawImperativeAPI, size: () => number): PartialEraser {
   let ring: HTMLElement | null = null;
@@ -53,13 +66,15 @@ export function createPartialEraser(host: HTMLElement, api: ExcalidrawImperative
     const left = splitStroke(stroke, path, radius);
     if (!left) return null;
     if (pieces.has(stroke.id)) {
-      const [first, ...rest] = left;
+      const [first, ...others] = left;
+      const rest = withCut(others, stroke.customData!.cut as Cut);
       for (const { id } of rest) pieces.add(id);
-      return first ? [newer(stroke, { ...first, id: stroke.id, index: stroke.index, version: stroke.version }), ...rest] : [];
+      return first ? [newer(stroke, { ...first, id: stroke.id, index: stroke.index, version: stroke.version, customData: stroke.customData }), ...rest] : [];
     }
     originals.set(stroke.id, stroke);
     for (const { id } of left) pieces.add(id);
-    return [newer<ExcalidrawElement>(stroke, { isDeleted: true }), ...left];
+    const id = crypto.randomUUID();
+    return [newer<ExcalidrawElement>(stroke, { isDeleted: true, customData: { ...stroke.customData, cutBy: id } }), ...withCut(left, { id, of: stroke.id })];
   };
 
   const erase = () => {

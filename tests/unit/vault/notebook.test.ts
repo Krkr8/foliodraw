@@ -174,3 +174,18 @@ it("lists deleted pages, the last one first, and brings them back", async () => 
   await vault.changePage(path, third.id, { deleted: false });
   expect(await order()).toEqual([first.id, third.id]);
 });
+
+it("keeps a deleted page that someone wrote on without knowing", async () => {
+  const [{ head }] = await vault.addPage(path, first.id);
+  const { page, rev } = await vault.readPage(path, head.id);
+  const written = { ...page, folio: { ...page.folio, edits: { 7: 1 } } };
+  const saved = await vault.writePage(path, written, rev);
+  await vault.changePage(path, head.id, { deleted: true });
+  expect(await order()).toEqual([first.id]);
+  // Saving again what the deletion had seen doesn't bring it back.
+  await vault.writePage(path, written);
+  expect(await order()).toEqual([first.id]);
+  await vault.writePage(path, { ...written, folio: { ...written.folio, edits: { 7: 1, 8: 1 } } });
+  expect(await order()).toEqual([first.id, head.id]);
+  expect(saved).toHaveProperty("rev");
+});

@@ -1,4 +1,5 @@
 import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
+import type { Counts, PageMarks } from "./marks";
 
 /**
  * A detail that two devices may change: the value, a counter that goes up
@@ -46,6 +47,10 @@ export interface PageHead {
   paper?: Stamped<PaperStyle | null>;
   /** What's printed on it. Never changes. */
   pdf?: PdfPlace;
+  /** How often each device changed what's on it. */
+  edits?: Counts;
+  /** The changes that whoever deleted it had seen. */
+  seen?: Counts;
 }
 
 /** A page of a PDF in the document's `assets` folder, counted from 1. */
@@ -65,6 +70,8 @@ export interface PageFile {
   appState: { viewBackgroundColor: string };
   /** Always empty: images are in the `assets` folder. */
   files: Record<string, never>;
+  /** Who changed what, for sync. */
+  marks?: PageMarks;
 }
 
 export interface FolderNode {

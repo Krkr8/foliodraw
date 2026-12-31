@@ -6,6 +6,7 @@ import { pipeline } from "node:stream/promises";
 import { setTimeout as wait } from "node:timers/promises";
 import { generateNKeysBetween } from "fractional-indexing";
 import { DamagedPage, parsePage } from "../../shared/checkPage";
+import { joinCounts } from "../../shared/marks";
 import { mergeHeads } from "../../shared/stamped";
 import { A4 } from "../../shared/strip";
 import type {
@@ -518,6 +519,8 @@ export class Vault {
       for (let tries = 0; tries < 5; tries++) {
         const { page, rev } = await this.readOrRecover(docPath, pageId);
         const head = this.stampChanges(page.folio, changes);
+        // Whoever wrote something on it that isn't in this file yet gets the page back.
+        if (changes.deleted && head.edits) head.seen = joinCounts(head.seen, head.edits);
         const result = await this.write(docPath, { ...page, folio: head }, rev);
         if (!("conflict" in result)) return { head, rev: result.rev, was: rev };
       }
