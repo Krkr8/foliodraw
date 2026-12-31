@@ -13,7 +13,7 @@ let ready: number;
 let penDown: boolean;
 let closed: string[];
 let images: PageImages;
-const make = (options: { budget?: number; mostPixels?: number } = {}) =>
+const make = (options: { budget?: number; spare?: number; mostPixels?: number } = {}) =>
   createPageImages({
     draw: (id, region, signal) =>
       new Promise((resolve, reject) => {
@@ -126,6 +126,28 @@ it("never keeps more than the budget, and drops what was wanted longest ago", as
   images.want([shown("e"), shown("d"), shown("c"), near("b")], 1);
   await vi.advanceTimersByTimeAsync(200);
   expect(jobs).toHaveLength(5);
+});
+
+it("keeps only a few pages nobody is near to, although there's room for more near ones", async () => {
+  const page = width * height * 4;
+  images.close();
+  images = make({ budget: 6 * page, spare: 2 * page });
+  const settle = async () => {
+    for (let before = -1; before !== jobs.length; ) {
+      before = jobs.length;
+      await vi.advanceTimersByTimeAsync(200);
+      await jobs.at(-1)!.done();
+    }
+  };
+  for (const id of ["a", "b", "c", "d"]) {
+    images.want([shown(id)], 1);
+    await settle();
+  }
+  const kept = () => ["a", "b", "c", "d", "e", "f", "g", "h"].filter((id) => images.picturesOf(id).length);
+  expect(kept()).toEqual(["b", "c", "d"]);
+  images.want([shown("e"), near("f"), near("g"), near("h")], 1);
+  await settle();
+  expect(kept()).toEqual(["c", "d", "e", "f", "g", "h"]);
 });
 
 it("goes on drawing ahead after more pages than fit in the budget", async () => {

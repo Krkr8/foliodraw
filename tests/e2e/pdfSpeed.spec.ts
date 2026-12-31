@@ -103,9 +103,10 @@ for (const [what, pages, make] of [
     await writeLines(page);
     const writing = await stop("writing");
     const peak = await memoryOf(app);
+    await page.waitForTimeout(4500); // until the PDF is closed
     await cleanUp(page);
     const memory = await memoryOf(app);
-    console.log(`memory: ${peak.toFixed(0)} MB while working, ${memory.toFixed(0)} MB after cleaning up`);
+    console.log(`memory: ${peak.toFixed(0)} MB while working, ${memory.toFixed(0)} MB at rest`);
 
     let most = 0;
     const watch = setInterval(() => void memoryOf(app).then((now) => (most = Math.max(most, now)), () => {}), 200);
@@ -118,7 +119,8 @@ for (const [what, pages, make] of [
     expect(scrolling).toBeLessThanOrEqual(20);
     expect(writing).toBeLessThanOrEqual(20);
     expect(jumping).toBeLessThan(1000);
-    expect(memory).toBeLessThan(900);
+    expect(memory).toBeLessThan(550);
+    expect(peak).toBeLessThan(800);
     expect(most).toBeLessThan(1000 + bytes.length / 1e6);
     await close();
   });
