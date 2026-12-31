@@ -53,6 +53,8 @@ export interface FolioBridge {
    * asked what to do. After it, the app waits for `finish`, without its window.
    */
   onBeforeClose(save: () => Promise<void>, finish: () => Promise<void>): Unsubscribe;
+  /** Lets go of pictures Chromium no longer needs. The next frame can take a little longer. */
+  freeMemory(): Promise<void>;
   /** Asks where to save a file and saves it there; false if the user changes their mind. */
   saveAs(name: string, content: Uint8Array | FinishedPdf): Promise<boolean>;
   pdf: {

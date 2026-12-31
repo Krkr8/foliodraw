@@ -24,7 +24,7 @@ const draw = () => pages.draw({ file: "f", page: 1 } as never, region, new Abort
 beforeEach(() => {
   vi.useFakeTimers();
   opened.length = 0;
-  vi.stubGlobal("window", { folio: { vault: { readAssetPart: async () => ({ bytes: new Uint8Array(1), size: 1 }) } } });
+  vi.stubGlobal("window", { folio: { freeMemory: async () => {}, vault: { readAssetPart: async () => ({ bytes: new Uint8Array(1), size: 1 }) } } });
   pages = createPdfPages(() => "Doc.folio");
 });
 afterEach(() => {

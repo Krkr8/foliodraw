@@ -167,6 +167,8 @@ test("exports a whiteboard as a PDF page of its size", async () => {
 test("Arabic text in a PDF can be searched and copied", async () => {
   const app = await launchApp();
   const { page } = app;
+  // A test is faster than anyone: it types before the font is there.
+  await expect.poll(() => page.evaluate(() => ["x = 2", "سلام"].every((text) => document.fonts.check("20px Excalifont", text)))).toBe(true);
   const lines = ["سلام", "مرحبا بالعالم", "المعادلة x = 2 مهمة 123", "الإسلام", "پژوهش گچ", "שלום עולם", "Hello office"];
   for (const [i, text] of lines.entries()) {
     await page.keyboard.press("t");

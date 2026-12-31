@@ -103,7 +103,7 @@ for (const [what, pages, make] of [
     await writeLines(page);
     const writing = await stop("writing");
     const peak = await memoryOf(app);
-    await page.waitForTimeout(4500); // until the PDF is closed
+    await page.waitForTimeout(5500); // until the PDF is closed and its pictures are given back
     await cleanUp(page);
     const memory = await memoryOf(app);
     console.log(`memory: ${peak.toFixed(0)} MB while working, ${memory.toFixed(0)} MB at rest`);

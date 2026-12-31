@@ -2,6 +2,7 @@
 
 ## 0.3.2
 
+- **Less memory with scanned PDFs.** A few seconds after you stop, FolioDraw gives back the pictures it no longer needs.
 - **Fixed:** Arabic, Persian and Hebrew text in exported PDFs can be searched and copied. Before, many words weren't found, in some PDF readers none at all.
 - **Fixed:** a text that was pasted right after FolioDraw started could get a box that was too narrow, and exports cut it off.
 

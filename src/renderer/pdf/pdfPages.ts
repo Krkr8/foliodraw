@@ -1,4 +1,5 @@
 import type { PdfPlace } from "../../shared/types";
+import { calm } from "../calm";
 import type { Region } from "./pageImages";
 import { openPdf, UnusablePdf, type PdfFile, type PdfSource } from "./pdfFile";
 
@@ -56,6 +57,7 @@ export function createPdfPages(docPath: () => string): PdfPages {
       throw new UnusablePdf("It can't be read.");
     } finally {
       use.count--;
+      calm.worked();
       const current = files.get(id);
       if (!use.count && current) use.idle = setTimeout(() => forget(id, current), IDLE_MS);
     }
@@ -72,6 +74,7 @@ export function createPdfPages(docPath: () => string): PdfPages {
       ),
     count: (id) => using(id, ({ pageCount }) => pageCount),
     close() {
+      calm.worked();
       for (const { idle } of uses.values()) clearTimeout(idle);
       for (const [id, file] of files) forget(id, file);
     },

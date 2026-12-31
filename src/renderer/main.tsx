@@ -4,11 +4,13 @@ import { createRoot } from "react-dom/client";
 import "@excalidraw/excalidraw/index.css";
 import "./app.css";
 import { App } from "./App";
+import { watchForCalm } from "./calm";
 import { loadArabicFont } from "./editor/arabicFont";
 import { loadSettings } from "./settings/useSettings";
 import { applyTheme } from "./theme";
 
 applyTheme();
+watchForCalm();
 
 void loadArabicFont().catch(() => {});
 await loadSettings();

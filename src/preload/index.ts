@@ -34,6 +34,7 @@ const bridge: FolioBridge = {
       await finish();
       ipcRenderer.send("window:finished");
     }),
+  freeMemory: () => ipcRenderer.invoke("memory:free"),
   saveAs: ask("saveAs"),
   pdf: {
     print: ask("pdf:print"),
