@@ -29,7 +29,9 @@ interface Piece {
 const CHOICE = /^\/(\S+) ([-\d.]+) Tf$/;
 const MEANING = /^\/Span<<\/ActualText (?:<FEFF([0-9A-F]*)>|\(.*\)) >> BDC$/i;
 const DRAWN = /^(?:([-\d.]+) ([-\d.]+) Td )?<([0-9A-F]+)> Tj$/i;
-/** Letters, and the invisible signs that keep them apart or together. Brackets already mean what one sees. */
+/** One of the two, in a whole drawing. */
+const CHOICE_OR_CODES = /^\/(\S+) [-\d.]+ Tf$|<([0-9A-F]+)> Tj$/gim;
+/** Letters, and the invisible signs that keep them apart or together. Brackets stay as they are: PDFium and Poppler read them in opposite ways. */
 const MATTERS = new RegExp(`${RIGHT_TO_LEFT.source}|[\\u200c\\u200d]`);
 
 /** Chromium marks only words of several glyphs as reversed. */
@@ -155,10 +157,11 @@ export function makeSearchable({ context }: PDFDocument) {
     };
   };
 
-  const drawings: { ref: PDFRef; content: string; fontOf: FontOf }[] = [];
+  /** What's in them is read again each time, since all of it together can be very large. */
+  const drawings: { ref: PDFRef; stream: PDFRawStream; fontOf: FontOf }[] = [];
   const add = (ref: PDFObject | undefined, dict: PDFDict) => {
     const stream = context.lookup(ref);
-    if (stream instanceof PDFRawStream) drawings.push({ ref: ref as PDFRef, content: readStream(stream), fontOf: fontsIn(dict.lookupMaybe(name("Resources"), PDFDict)) });
+    if (stream instanceof PDFRawStream) drawings.push({ ref: ref as PDFRef, stream, fontOf: fontsIn(dict.lookupMaybe(name("Resources"), PDFDict)) });
   };
   for (const [ref, object] of context.enumerateIndirectObjects()) {
     if (object instanceof PDFDict && object.get(name("Type")) === name("Page")) {
@@ -166,19 +169,19 @@ export function makeSearchable({ context }: PDFDocument) {
       for (const part of contents instanceof PDFArray ? contents.asArray() : [object.get(name("Contents"))]) add(part, object);
     } else if (object instanceof PDFRawStream && object.dict.get(name("Subtype")) === name("Form")) add(ref, object.dict);
   }
-  const withLetters = drawings.filter(({ content }) => /ReversedChars|ActualText/.test(content));
-  if (!withLetters.length) return;
-
-  for (const { content, fontOf } of drawings) {
+  const withLetters: typeof drawings = [];
+  for (const drawing of drawings) {
+    const content = readStream(drawing.stream);
+    if (/ReversedChars|ActualText/.test(content)) withLetters.push(drawing);
     let font: PdfFont | null = null;
-    for (const line of content.split("\n")) {
-      const chosen = CHOICE.exec(line);
-      if (chosen) font = fontOf(chosen[1]!);
-      const drawn = DRAWN.exec(line);
-      if (drawn) font?.uses(font.codesOf(drawn[3]!));
+    for (const [, id, codes] of content.matchAll(CHOICE_OR_CODES)) {
+      if (id) font = drawing.fontOf(id);
+      else font?.uses(font.codesOf(codes!));
     }
   }
-  for (const { ref, content, fontOf } of withLetters) {
+  if (!withLetters.length) return;
+  for (const { ref, stream, fontOf } of withLetters) {
+    const content = readStream(stream);
     const written = rewrite(content, fontOf);
     if (written !== content) writeStream(context, ref, written);
   }

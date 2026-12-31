@@ -1,12 +1,18 @@
+import { deflateSync, inflateSync } from "node:zlib";
 import { decodePDFRawStream, PDFArray, PDFDict, PDFName, PDFNumber, PDFRawStream, type PDFContext, type PDFRef } from "@cantoo/pdf-lib";
 
 export const RIGHT_TO_LEFT = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/;
 const MOST_LINES = 100;
 const name = (text: string) => PDFName.of(text);
 
-export const readStream = (stream: PDFRawStream) => Buffer.from(decodePDFRawStream(stream).decode()).toString("latin1");
+const isPacked = ({ dict }: PDFRawStream) => dict.get(name("Filter")) === name("FlateDecode") && !dict.has(name("DecodeParms"));
+/** Node is several times faster at this than the library. */
+const unpack = (stream: PDFRawStream) => (isPacked(stream) ? inflateSync(stream.getContents()) : Buffer.from(decodePDFRawStream(stream).decode()));
+export const readStream = (stream: PDFRawStream) => unpack(stream).toString("latin1");
+/** Twice as fast as the usual level, for files that are 5% larger. */
+const PACKING = { level: 4 };
 export function writeStream(context: PDFContext, ref: PDFRef, text: string) {
-  const written = context.flateStream(Buffer.from(text, "latin1"));
+  const written = context.stream(deflateSync(Buffer.from(text, "latin1"), PACKING), { Filter: "FlateDecode" });
   for (const [key, value] of (context.lookup(ref) as PDFRawStream).dict.entries()) if (!["Length", "Filter", "DecodeParms"].includes(key.decodeText())) written.dict.set(key, value);
   context.assign(ref, written);
 }
