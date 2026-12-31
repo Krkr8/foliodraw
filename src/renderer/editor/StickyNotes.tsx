@@ -2,7 +2,8 @@ import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import { useEffect, useRef, useState } from "react";
 import { ChevronIcon, NoteIcon } from "../icons";
 import { useStored } from "../stored";
-import { addNote, NOTE_COLORS, type Area, type NoteColor } from "./stickyNote";
+import { NOTE_COLORS, type NoteColor } from "./notes";
+import { addNote, type Area } from "./stickyNote";
 
 const NAMES = Object.keys(NOTE_COLORS) as NoteColor[];
 

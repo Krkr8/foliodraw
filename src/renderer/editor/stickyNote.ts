@@ -2,9 +2,8 @@ import { CaptureUpdateAction, convertToExcalidrawElements, mutateElement, newEle
 import type { ExcalidrawElement, ExcalidrawTextElement } from "@excalidraw/excalidraw/element/types";
 import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import { flushSync } from "react-dom";
+import { NOTE_COLORS, type NoteColor } from "./notes";
 
-export const NOTE_COLORS = { Yellow: "#ffec99", Green: "#b2f2bb", Blue: "#a5d8ff", Pink: "#fcc2d7", Gray: "#e9ecef" };
-export type NoteColor = keyof typeof NOTE_COLORS;
 
 export interface Area {
   x: number;
@@ -58,6 +57,7 @@ export function addNote(host: HTMLElement, api: ExcalidrawImperativeAPI, color: 
       strokeColor: "transparent",
       strokeWidth: 1,
       roughness: 0,
+      customData: { note: true },
       label: { text: "x", textAlign: "left", verticalAlign: "top", fontSize, fontFamily, strokeColor: "#1e1e1e" },
     },
   ]);
