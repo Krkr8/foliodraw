@@ -38,6 +38,7 @@ const bridge: FolioBridge = {
   pdf: {
     print: ask("pdf:print"),
     finish: ask("pdf:finish"),
+    discard: ask("pdf:discard"),
   },
   library: {
     get: ask("library:get"),

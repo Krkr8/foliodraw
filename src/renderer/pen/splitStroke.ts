@@ -1,3 +1,4 @@
+import { withFullEnds } from "../editor/strokeEnds";
 import type { ExcalidrawFreeDrawElement } from "@excalidraw/excalidraw/element/types";
 
 export type Point = readonly [x: number, y: number];
@@ -145,7 +146,7 @@ export function splitStroke(stroke: ExcalidrawFreeDrawElement, path: readonly Po
     const [x, y] = piece[0]!;
     const { left, top, right, bottom } = bounds(piece);
     const local = piece.map(([px, py]) => [px - x, py - y]) as unknown as ExcalidrawFreeDrawElement["points"];
-    return [
+    return withFullEnds([
       {
         ...stroke,
         id: crypto.randomUUID(),
@@ -165,6 +166,6 @@ export function splitStroke(stroke: ExcalidrawFreeDrawElement, path: readonly Po
         pressures: pressures ? positions.map((p) => between(pressureAt(Math.floor(p)), pressureAt(Math.ceil(p)), p % 1)) : [],
         lastCommittedPoint: stroke.lastCommittedPoint && local.at(-1)!,
       },
-    ];
+    ]);
   });
 }

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.1
+
+Smoother and lighter. Sync through your own Google Drive comes next.
+
+- **Smooth scrolling through full pages.** Racing through a notebook with hundreds of strokes on every page no longer stutters. While you scroll, full pages show a picture of your writing (other things look simpler for that moment), and the strokes themselves are there when you stop or touch the page with the pen.
+- **Less memory.** Notebooks with full pages need about half as much on Windows, PDFs with large scans about a third less, and long books 10 to 25% less. In return, a jump to a far page of a PDF takes a moment longer when you haven't turned pages for a few seconds: up to half a second with large scans.
+- **What you write on a sticky note belongs to it.** It moves along with the note, and it's copied, duplicated and deleted with it.
+- **Fixed:** pen strokes ended a little too early after a drawing was opened again, and in exports.
+- **Fixed:** a PDF export you cancelled at the last moment stayed in the temporary folder until you closed FolioDraw.
+
 ## 0.3.0
 
 Write on PDFs. Sync through your own Google Drive comes next.

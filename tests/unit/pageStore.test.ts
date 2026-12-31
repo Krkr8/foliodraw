@@ -244,6 +244,17 @@ describe("loading", () => {
         expect(index! > sessions.get("p012")!.current.find(({ id }) => id === "there")!.index!).toBe(true);
       }
     });
+    it("keeps its place among the others when it's put back where it was", async () => {
+      start(20, { p005: [shape("back", 0, 100), shape("text", 0, 100)], p012: [shape("there")] });
+      await look(5);
+      canvas.setState({ selectedElementsAreBeingDragged: true });
+      change("back", { y: onCanvas("back").y + 7 * STEP });
+      await look(12);
+      change("back", { y: onCanvas("back").y - 7 * STEP });
+      canvas.setState({ selectedElementsAreBeingDragged: false });
+      notify();
+      expect(live("p005")).toEqual(["back", "text"]);
+    });
     it("goes there before pages move", async () => {
       await begin();
       const [first, ...rest] = ids(20);

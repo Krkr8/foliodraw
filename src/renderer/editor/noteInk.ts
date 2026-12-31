@@ -6,6 +6,9 @@ import { inkOn, noteUnder } from "./notes";
 /** Excalidraw's buttons and menu entries for what else should mean the writing too. */
 const BUTTONS = ["deleteSelectedElements", "duplicateSelection", "copy", "cut"].map((name) => `[data-testid="${name}"]`).join() + ', .App-menu [aria-label="Delete"], .App-menu [aria-label^="Duplicate"], .App-bottom-bar [aria-label="Delete"], .App-bottom-bar [aria-label^="Duplicate"]';
 
+/** A tap is never quite still. Only further than this, in pixels, taking hold of the writing means the note. */
+const TAP = 6;
+
 /**
  * What's written on a note goes where the note goes. It isn't grouped with it:
  * Excalidraw's eraser would take the whole note along with one stroke.
@@ -19,22 +22,30 @@ export function attachNoteInk(host: HTMLElement, api: ExcalidrawImperativeAPI): 
   /** Strokes that are only selected because their note is. */
   let along: string[] = [];
   /** What was selected before the pointer went down; null while it's up or once the writing is selected. */
-  let pressed: { before: Readonly<Record<string, true>>; adds: boolean } | null = null;
+  let pressed: { before: Readonly<Record<string, true>>; adds: boolean; x: number; y: number } | null = null;
 
-  const choose = (selectedElementIds: Record<string, true>) =>
-    flushSync(() => api.updateScene({ appState: { selectedElementIds }, captureUpdate: CaptureUpdateAction.EVENTUALLY }));
+  const choose = (selectedElementIds: Record<string, true>, selectedGroupIds: Readonly<Record<string, boolean>> = api.getAppState().selectedGroupIds) =>
+    flushSync(() => api.updateScene({ appState: { selectedElementIds, selectedGroupIds }, captureUpdate: CaptureUpdateAction.EVENTUALLY }));
 
-  const takeAlong = (before?: Readonly<Record<string, true>>) => {
+  /** The note a stroke is on, if someone just took hold of that stroke without having selected it before. */
+  const noteHeld = (before: Readonly<Record<string, true>>) => {
+    const [only, ...others] = Object.keys(api.getAppState().selectedElementIds);
+    return only && !others.length && !before[only] ? noteUnder(only, api.getSceneElements()) : undefined;
+  };
+  const takeAlong = (note?: string) => {
     let chosen = { ...api.getAppState().selectedElementIds };
     const elements = api.getSceneElements();
-    const [only, ...others] = Object.keys(chosen);
-    // Taking hold of the writing means the note, unless that stroke was selected on purpose.
-    const note = before && only && !others.length && !before[only] && noteUnder(only, elements);
-    if (note) chosen = { [note]: true };
+    let groups: Record<string, true> | undefined;
+    if (note) {
+      const group = elements.find(({ id }) => id === note)!.groupIds.at(-1);
+      const together = group ? elements.filter(({ groupIds }) => groupIds.includes(group)).map(({ id }) => id) : [note];
+      chosen = Object.fromEntries(together.map((id) => [id, true as const]));
+      if (group) groups = { [group]: true };
+    }
     const ink = inkOn(new Set(Object.keys(chosen)), elements).filter((id) => !chosen[id]);
     if (!ink.length) return;
     along = [...along, ...ink];
-    choose({ ...chosen, ...Object.fromEntries(ink.map((id) => [id, true as const])) });
+    choose({ ...chosen, ...Object.fromEntries(ink.map((id) => [id, true as const])) }, groups);
   };
   const letGo = () => {
     if (!along.length) return;
@@ -49,7 +60,7 @@ export function attachNoteInk(host: HTMLElement, api: ExcalidrawImperativeAPI): 
   listen("pointerdown", (event) => {
     pressed = null;
     const isOnCanvas = host.contains(event.target as Node) && (event.target as Element).matches?.("canvas.interactive");
-    if (isOnCanvas && event.isPrimary && api.getAppState().activeTool.type === "selection") pressed = { before: api.getAppState().selectedElementIds, adds: event.shiftKey };
+    if (isOnCanvas && event.isPrimary && api.getAppState().activeTool.type === "selection") pressed = { before: api.getAppState().selectedElementIds, adds: event.shiftKey, x: event.clientX, y: event.clientY };
   });
   listen("pointermove", (event) => {
     if (!pressed || !event.isPrimary) return;
@@ -59,7 +70,9 @@ export function attachNoteInk(host: HTMLElement, api: ExcalidrawImperativeAPI): 
     if (!count || resizingElement || isResizing || isRotating || editingTextElement) return void (pressed = null);
     // With several things selected, only Excalidraw knows whether a corner of them is held. It tells once it drags.
     if (!selectedElementsAreBeingDragged && (count > 1 || pressed.adds)) return;
-    takeAlong(pressed.before);
+    const note = noteHeld(pressed.before);
+    if (note && Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) < TAP) return;
+    takeAlong(note);
     pressed = null;
   });
   const up = () => {
@@ -74,8 +87,9 @@ export function attachNoteInk(host: HTMLElement, api: ExcalidrawImperativeAPI): 
     const withControl = event.ctrlKey || event.metaKey;
     const moves = event.key.startsWith("Arrow") && !withControl && !event.altKey;
     const deletes = (event.key === "Delete" || event.key === "Backspace") && !withControl;
-    const duplicates = withControl && event.key.toLowerCase() === "d";
-    if (!moves && !deletes && !duplicates) return;
+    // Excalidraw cuts right here, not when the cut event comes.
+    const others = withControl && ["d", "x"].includes(event.key.toLowerCase());
+    if (!moves && !deletes && !others) return;
     takeAlong();
     letGoSoon();
   });
