@@ -127,9 +127,20 @@ Each stage gets its own plan, written when the one before it is done, and ends w
 | 2. Notebooks | Pages, paper styles, left or right side, page strip, PDF export | 0.2 |
 | 3. PDFs | Open, write, sticky notes, inserted pages, export | 0.3 |
 | 4. Sync | Merge, any-folder sync, Google Drive, homepage and privacy policy | 0.4 |
-| 5. Launch | Obsidian import, polish, install guides, Google verification | 1.0 |
+| 5. Design | A look of its own for the whole app, see below | 0.5 |
+| 6. Launch | Obsidian import, polish, install guides, Google verification | 1.0 |
 
 Google sign-in can be built and tested without verification. The maintainer has to create the Google project, because it needs their account.
+
+### The design stage
+
+Agreed with the maintainer on 2026-12-31: the look comes after sync, when every screen exists. It changes nothing about how documents are saved, so waiting costs nothing.
+
+- **What it covers:** colors in light and dark, type (Latin and Arabic side by side), spacing, icons, the app icon, the sidebar, page bar, dialogs, notices, the empty start screen, sync's screens, and the pages' desk and paper colors.
+- **How it starts:** two or three directions as pictures of the real screens, in light and dark, for the maintainer to pick from. Nothing is built before that.
+- **What stays:** Excalidraw's own controls keep their behavior and place. They follow through the CSS variables Excalidraw offers; the library itself isn't changed. Pen and touch targets don't get smaller. What people drew never changes its color.
+- **Until then:** new screens use the variables in `app.css` and no colors or sizes of their own, so the design can change them in one place.
+- **Known wish:** photos in PDFs look like negatives in the dark theme; a setting or an exception for photos belongs here.
 
 ## How the work is delivered
 
@@ -139,4 +150,4 @@ Google sign-in can be built and tested without verification. The maintainer has 
 
 ## Left to the builder
 
-Component structure, styling within Excalidraw's look, exact wording, and test helpers.
+Component structure, styling within Excalidraw's look until the design stage, exact wording, and test helpers.

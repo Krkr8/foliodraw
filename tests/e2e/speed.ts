@@ -72,9 +72,14 @@ export async function measureFrames(page: Page) {
   };
 }
 
-/** Of all the app's processes, in megabytes. Memory they share counts once. */
-export async function memoryOf(app: ElectronApplication) {
-  const pids = await app.evaluate(({ app }) => app.getAppMetrics().map(({ pid }) => pid));
-  const each = await Promise.all(pids.map(async (pid) => Number(/^Pss:\s+(\d+)/m.exec(await readFile(`/proc/${pid}/smaps_rollup`, "utf8").catch(() => ""))?.[1] ?? 0) / 1024));
-  return each.reduce((sum, megabytes) => sum + megabytes, 0);
+/** Of each of the app's processes, in megabytes. On Linux, memory they share counts once; on Windows it's what each has for itself. */
+export async function memoryByProcess(app: ElectronApplication): Promise<Record<string, number>> {
+  const metrics = await app.evaluate(({ app }) => app.getAppMetrics().map(({ pid, type, memory }) => ({ pid, type, own: memory.privateBytes })));
+  const each: Record<string, number> = {};
+  for (const { pid, type, own } of metrics) {
+    const kilobytes = own ?? Number(/^Pss:\s+(\d+)/m.exec(await readFile(`/proc/${pid}/smaps_rollup`, "utf8").catch(() => ""))?.[1] ?? 0);
+    each[type] = (each[type] ?? 0) + Math.round(kilobytes / 1024);
+  }
+  return each;
 }
+export const memoryOf = async (app: ElectronApplication) => Object.values(await memoryByProcess(app)).reduce((sum, megabytes) => sum + megabytes, 0);
