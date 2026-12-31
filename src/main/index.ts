@@ -18,8 +18,8 @@ if (process.env.FOLIODRAW_TEST) {
   app.commandLine.appendSwitch("disable-backgrounding-occluded-windows");
 }
 
-// Excalidraw keeps a small canvas for every stroke. On the graphics card, each costs so much
-// on Windows that full pages took twice the memory and scrolled half as smoothly.
+// Excalidraw makes a small canvas for every stroke. The graphics chip takes more than three
+// times as long for those as the processor, measured on Linux and Windows, and more memory.
 app.commandLine.appendSwitch("disable-accelerated-2d-canvas");
 
 // For every language in this list Electron downloads a dictionary from Google, even with spellcheck turned off.
