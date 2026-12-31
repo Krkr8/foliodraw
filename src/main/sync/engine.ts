@@ -168,6 +168,7 @@ class Engine implements Sync {
   start({ quietMs = 5000, latestMs = 30_000, everyMs = 60_000 }: Timing = {}) {
     this.timing = { quietMs, latestMs, everyMs };
     this.stopWatching = this.real.watch?.(() => this.within(Math.min(quietMs, STORAGE_QUIET_MS))) ?? this.stopWatching;
+    this.tell({ state: "syncing" });
     this.within(0);
   }
 

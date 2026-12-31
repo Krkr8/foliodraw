@@ -688,3 +688,13 @@ it("syncs by itself after a change, and when the others changed something", { ti
     stop();
   }
 });
+
+it("doesn't say that all is up to date before it has looked", async () => {
+  const told: string[] = [];
+  const a = await world.device("carl", undefined, ({ state }) => void told.push(state));
+  await a.vault.createDocument("", "Test");
+  a.sync.start();
+  expect(a.sync.status.state).toBe("syncing");
+  await expect.poll(() => a.sync.status.state).toBe("done");
+  expect(told).toEqual(["syncing", "done"]);
+});
