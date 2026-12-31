@@ -263,3 +263,16 @@ describe("over the original pages", () => {
     expect(await pageCountIn(bytes)).toBe(3);
   });
 });
+
+it("still exports text it can't make searchable, as it was printed", async () => {
+  const pdf = await PDFDocument.create();
+  const { context } = pdf;
+  const page = pdf.addPage([100, 100]);
+  // A font without its widths.
+  const font = context.obj({ Type: "Font", Subtype: "Type3", FirstChar: 0, FontMatrix: [0.001, 0, 0, 0.001, 0, 0], ToUnicode: context.register(context.flateStream("1 beginbfchar\n<01> <0645>\nendbfchar\nendcmap")) });
+  const content = "BT\n/ReversedChars BMC\n/F4 20 Tf\n1 0 0 1 5 6 Tm\n<01> Tj\nEMC\nET";
+  page.node.set(PDFName.of("Resources"), context.obj({ Font: { F4: font } }));
+  page.node.set(PDFName.of("Contents"), context.register(context.flateStream(content)));
+  const made = await PDFDocument.load(await assemblePdf({ parts: [await pdf.save()], title: "Test" }));
+  expect(Buffer.from(decodePDFRawStream(made.getPage(0).node.lookup(PDFName.of("Contents")) as PDFRawStream).decode()).toString()).toBe(content);
+});

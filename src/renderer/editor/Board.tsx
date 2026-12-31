@@ -38,6 +38,11 @@ interface Props {
   children?: ReactNode;
 }
 
+/** The ones Excalidraw offers for texts, 200 KB together. */
+const TEXT_FONTS = ["Excalifont", "Nunito", "Lilita One", "Comic Shanns"];
+/** Each has several files, for example one for Cyrillic letters. */
+const loadTextFonts = () => Promise.all([...document.fonts].filter(({ family }) => TEXT_FONTS.includes(family.replaceAll('"', ""))).map((font) => font.load()));
+
 /** Excalidraw with everything FolioDraw adds to it, for whiteboards and notebooks. */
 export function Board({ start, onReady, onChange, exportSource, page, hasBackground, menu, noteArea, behind, children }: Props) {
   const [api, setApi] = useState<ExcalidrawImperativeAPI | null>(null);
@@ -58,6 +63,9 @@ export function Board({ start, onReady, onChange, exportSource, page, hasBackgro
     if (window.folio.isTest) (window as unknown as { __excalidraw: ExcalidrawImperativeAPI }).__excalidraw = api;
     return close;
   }, [api, ready]);
+  // Excalidraw loads a font when it first draws a text, but has already measured it by then. A pasted
+  // text got the size it would have in another font, and exports cut it off.
+  useEffect(() => void (ready && loadTextFonts().catch(() => {})), [ready]);
   useEffect(() => (api ? attachPenInput(host.current!, api, currentSettings) : undefined), [api]);
   useEffect(() => (api ? attachNoteInk(host.current!, api) : undefined), [api]);
 

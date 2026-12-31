@@ -163,3 +163,33 @@ test("exports a whiteboard as a PDF page of its size", async () => {
   expect(pdf.title).toBe("Test");
   await launched.close();
 });
+
+test("Arabic text in a PDF can be searched and copied", async () => {
+  const app = await launchApp();
+  const { page } = app;
+  const lines = ["سلام", "مرحبا بالعالم", "المعادلة x = 2 مهمة 123", "الإسلام", "نعم أنا من لبنان", "لا في إلى على", "پژوهش گچ", "کتاب‌های می‌روم كتاب", "שלום עולם", "Hello office"];
+  // The handwriting font, and one without Arabic letters: they come from the computer's own fonts.
+  for (const [column, fontFamily] of [5, 6].entries()) {
+    await page.evaluate((currentItemFontFamily) => window.__excalidraw.updateScene({ appState: { currentItemFontFamily } }), fontFamily);
+    for (const [i, text] of lines.entries()) {
+      await page.keyboard.press("t");
+      await page.mouse.click(600 + column * 350, 150 + i * 55);
+      await page.keyboard.insertText(text);
+      await page.keyboard.press("Escape");
+    }
+  }
+  const text = (await readPdf(await exportAs(app, "PDF"))).text.join("").normalize("NFKC");
+  // In fonts of the computer, the sign inside of Persian words can be a text of its own, and some readers drop it.
+  for (const word of new Set(lines.flatMap((line) => line.split(" ")))) expect.soft(text.split(word.normalize("NFKC")).length - 1, word).toBeGreaterThanOrEqual(word.includes("\u200c") ? 1 : 2);
+  await app.close();
+});
+
+test("the fonts are ready before the first text, which would get the wrong size otherwise", async () => {
+  for (const options of [{}, { notebook: 1 }]) {
+    const { page, close } = await launchApp(options);
+    const missing = () =>
+      page.evaluate(() => ["Excalifont", "Nunito", "Lilita One", "Comic Shanns"].flatMap((family) => ["x = 2", "źdźbło", "Привет", "γειά", "سلام"].filter((text) => !document.fonts.check(`20px "${family}"`, text)).map((text) => `${family}: ${text}`)));
+    await expect.poll(missing).toEqual([]);
+    await close();
+  }
+});
