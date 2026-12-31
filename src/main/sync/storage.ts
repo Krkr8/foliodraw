@@ -35,6 +35,8 @@ export interface Storage {
 /** The storage can't be used right now. The message is for the user. */
 export class StorageProblem extends Error {
   override name = "StorageProblem";
+  /** It goes on once the user has signed in again. */
+  needsSignIn = false;
 }
 
 /** The same as a page's `rev`. */

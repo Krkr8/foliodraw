@@ -139,8 +139,11 @@ export interface FolioBridge {
     get(): Promise<SyncView>;
     /** What turning it on with this folder would do. Rejects with a message for the user if it can't be used. */
     preview(folder: string): Promise<SyncPreview>;
-    /** Turns it on, with the folder from `preview`. */
-    use(folder: string): Promise<SyncView>;
+    /** Opens Google's sign-in in the user's browser, and says what turning it on with that Drive would do. */
+    signIn(): Promise<SyncPreview>;
+    cancelSignIn(): Promise<void>;
+    /** Turns it on, with the folder from `preview`, or without one with the Drive from `signIn`. */
+    use(folder?: string): Promise<SyncView>;
     off(): Promise<SyncView>;
     now(): Promise<SyncView>;
     onChange(listener: (view: SyncView) => void): Unsubscribe;

@@ -85,6 +85,9 @@
   color: var(--ui-muted);
   font-size: 13px;
 }
+.settings .setting-note + .setting-note {
+  margin-top: 8px;
+}
 .setting-buttons {
   display: flex;
   justify-content: flex-end;
