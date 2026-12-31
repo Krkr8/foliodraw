@@ -74,9 +74,18 @@ it("gives a glyph another number when it means something else", async () => {
 it("puts dots behind the words, and only the letter means something", async () => {
   const lines = [...START, means("0646"), "3 -4 Td <0002> Tj", "-3 4 Td <0001> Tj", "EMC", "10 0 Td <0003> Tj", "EMC", "ET", "BT", "/F4 20 Tf", "1 0 0 -1 5 6 Tm", "20 0 Td <0004> Tj", "ET", "Q"];
   const { content, unicode } = await printed(lines, chars("<0001> <0000>", "<0002> <FBB2>", "<0003> <0645>", "<0004> <0020>"), { widths: { 2: 0 } });
-  expect(content).toEqual(["BT", "1 0 0 -1 5 6 Tm", "/F4 20 Tf", "<00060003> Tj", "ET", ...lines.slice(-6, -1), "BT", "1 0 0 -1 5 6 Tm", "/F4 20 Tf", "3 -4 Td", "<0005> Tj", "ET", "Q"]);
+  expect(content).toEqual(["BT", "1 0 0 -1 5 6 Tm", "/F4 20 Tf", "<00060003> Tj", "ET", ...lines.slice(-6, -1), "BT", means("000A"), "1 0 0 -1 5 6 Tm", "/F4 20 Tf", "3 -4 Td", "<0005> Tj", "EMC", "ET", "Q"]);
   expect(unicode).toContain("<0006> <0646>");
-  expect(unicode).toContain("<0005> <0000>");
+  expect(unicode).toContain("<0005> <200B>");
+});
+
+it("keeps new numbers in a font that has no such letters itself", async () => {
+  // A sign that keeps letters apart, from another font than the letters.
+  const lines = [...START, means("200C"), "<0002> Tj", "EMC", "EMC", "ET"];
+  const { content, unicode, kid } = await printed(lines, chars("<0002> <0020>"));
+  expect(content[3]).toBe("<0003> Tj");
+  expect(unicode).toContain("<0003> <200C>");
+  expect(Buffer.from(decodePDFRawStream(kid.lookup(PDFName.of("CIDToGIDMap")) as PDFRawStream).decode()).readUInt16BE(6)).toBe(2);
 });
 
 it("finds free numbers in fonts that have only 256", async () => {
