@@ -99,11 +99,14 @@ export function createPageStore<S extends PageSession>({
   api,
   slots: firstSlots,
   load,
+  mayLoad = () => true,
   onLoaded = () => {},
 }: {
   api: ExcalidrawImperativeAPI;
   slots: Slot[];
   load(pageId: string): Promise<S>;
+  /** False for pages that should wait, for example while someone scrolls past them. */
+  mayLoad?(pageId: string): boolean;
   /** Another page is on the canvas, or one couldn't be read. */
   onLoaded?(): void;
 }): PageStore<S> {
@@ -117,6 +120,8 @@ export function createPageStore<S extends PageSession>({
   const undoable = new Set<string>();
   /** Pages that aren't loaded but have a shape lying on them, which is with the nearest loaded page until then. */
   let awaited = new Set<string>();
+  /** Shapes that were put on a page before it was loaded. They belong on top of what it brought. */
+  const late = new Set<string>();
   /** How many shapes left the canvas, but not Excalidraw's memory. */
   let leftovers = 0;
   let tooMuch = false;
@@ -147,15 +152,27 @@ export function createPageStore<S extends PageSession>({
 
   // --- From the canvas to the pages ---
 
+  const liftLate = () => {
+    if (!late.size || closed || inUse() || api.getAppState().editingTextElement) return;
+    const elements = onCanvas();
+    const lifted = [...elements.filter(({ id }) => !late.has(id)), ...elements.filter(({ id }) => late.has(id))];
+    late.clear();
+    const keys = orderKeys(lifted.map(({ index }) => index));
+    put(lifted.map((element, i) => (element.index === keys[i] ? element : ({ ...element, index: keys[i] } as ExcalidrawElement))));
+    dirty = true;
+  };
+
   const sync = () => {
     clearTimeout(timer);
     timer = undefined;
     if (!pages.size) return;
-    const elements = onCanvas();
+    let elements = onCanvas();
     if (isReplaced(elements)) {
       if (!closed) undoReplacing(reported, elements);
       return;
     }
+    liftLate();
+    elements = onCanvas();
     const hash = hashElementsVersion(elements);
     if (!dirty && hash === seen.hash && elements.length === seen.count) return;
     seen = { hash, count: elements.length };
@@ -424,7 +441,7 @@ export function createPageStore<S extends PageSession>({
     let room = MOST_SHAPES;
     for (const id of wanted) if (pages.has(id)) room -= sizes.get(id)!;
     const canLoad = (id: string) => {
-      if (pages.has(id) || failed.has(id)) return false;
+      if (pages.has(id) || failed.has(id) || !mayLoad(id)) return false;
       if (id === middle || (sizes.get(id) ?? 0) <= room) return true;
       tooMuch ||= inView.has(id);
       return false;
@@ -452,6 +469,7 @@ export function createPageStore<S extends PageSession>({
     showPage(pageId, shapes);
     if (shapes !== own) session.changed(shapes, PAGE_BACKGROUND, api.getFiles());
     dirty = true; // shapes that waited for this page can go there now
+    for (const [id, under] of pagesOf(onCanvas(), slots)) if (under === pageId && known.get(id)?.pageId !== pageId) late.add(id);
     void session.loadImages(api.getFiles()).then((files) => void (files.length && !closed && api.addFiles(files)));
     makeRoom();
     onLoaded();

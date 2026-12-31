@@ -107,6 +107,8 @@ const notify = () => {
   store.sync();
 };
 
+/** Pages that may not be loaded now. */
+let notNow = new Set<string>();
 function start(count: number, disk: Record<string, ExcalidrawElement[]> = {}) {
   slots = layout(ids(count).map(head));
   onDisk = disk;
@@ -116,6 +118,7 @@ function start(count: number, disk: Record<string, ExcalidrawElement[]> = {}) {
   store = createPageStore({
     api: canvas.api,
     slots,
+    mayLoad: (id) => !notNow.has(id),
     async load(id) {
       if (id === "broken" && broken) throw new Error("damaged");
       const session: FakeSession = {
@@ -144,6 +147,7 @@ function start(count: number, disk: Record<string, ExcalidrawElement[]> = {}) {
 
 beforeEach(() => {
   nonce = 1;
+  notNow = new Set();
   broken = true;
 });
 
@@ -161,6 +165,16 @@ describe("loading", () => {
     start(20);
     await look(9);
     expect([...sessions.keys()][0]).toBe("p009");
+  });
+  it("leaves out pages that may not be loaded now, and loads them when they may", async () => {
+    start(20);
+    notNow = new Set(["p005", "p006"]);
+    await look(5);
+    expect(store.loaded()).toEqual(["p003", "p004", "p007"]);
+    expect(store.tooMuch).toBe(false);
+    notNow = new Set();
+    await look(5);
+    expect(store.loaded()).toEqual(["p003", "p004", "p005", "p006", "p007"]);
   });
   it("unloads nothing while there's room", async () => {
     start(20);
@@ -208,6 +222,27 @@ describe("loading", () => {
       expect(live("p012").sort()).toEqual(["a", "there"]);
       expect(live("p005")).toEqual([]);
       expect(sessions.get("p012")!.current.find(({ id }) => id === "a")).toMatchObject({ x: 100, y: 100 });
+    });
+    it("lies on top of what's there, also if it was still being drawn when that page came", async () => {
+      for (const isUnfinished of [false, true]) {
+        start(20, { p012: [shape("note"), shape("there")] });
+        await look(5);
+        const stroke = shape("s", 0, 12 * STEP + 50);
+        if (isUnfinished) canvas.setState({ newElement: stroke });
+        draw(stroke);
+        const drawn = onCanvas("s");
+        await look(12);
+        await settled();
+        if (isUnfinished) {
+          expect(onCanvas("s")).toBe(drawn); // Excalidraw is still adding points to it
+          canvas.setState({ newElement: null });
+        }
+        notify();
+        expect(canvas.elements.map(({ id }) => id)).toEqual(["note", "there", "s"]);
+        expect(live("p012")).toEqual(["note", "there", "s"]);
+        const { index } = sessions.get("p012")!.current.find(({ id }) => id === "s")!;
+        expect(index! > sessions.get("p012")!.current.find(({ id }) => id === "there")!.index!).toBe(true);
+      }
     });
     it("goes there before pages move", async () => {
       await begin();

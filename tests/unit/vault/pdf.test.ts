@@ -253,3 +253,14 @@ it("counts an import as something that's going on", async () => {
   await Promise.resolve();
   expect(isDone).toBe(true);
 });
+
+it("gives a page's file as text without recording a version, and nothing for a page nobody changed", async () => {
+  const path = await vault.importPdf("", "Slides", bytes, sizes);
+  const [first] = (await vault.open(path)).pages;
+  expect(await vault.pageText(path, first!.id)).toBe("");
+  const { page } = await vault.readPage(path, first!.id);
+  await writeFile(join(root, path, "pages", `${first!.id}.json`), JSON.stringify(page));
+  expect(JSON.parse(await vault.pageText(path, first!.id))).toEqual(page);
+  expect(await vault.versions(first!.id)).toEqual([]);
+  await expect(vault.pageText(path, "../document")).rejects.toThrow();
+});

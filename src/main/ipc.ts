@@ -81,6 +81,7 @@ export function registerIpc({ settings, library, updater, vaults }: { settings: 
     "open",
     "pathOf",
     "readPage",
+    "pageText",
     "readPageIfChanged",
     "writePage",
     "addPage",

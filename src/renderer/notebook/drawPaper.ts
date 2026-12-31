@@ -12,6 +12,8 @@ export interface PaperLook {
   side: Side;
   /** What there is so far of a PDF's page; null for pages with paper. */
   picturesOf(pageId: string): readonly Picture[] | null;
+  /** A picture of what's written on it, while its real strokes aren't on the canvas. */
+  inkOf(pageId: string): readonly Picture[];
   /** Something to say in place of what's on the page. */
   noteOn(pageId: string): string | null;
 }
@@ -53,15 +55,20 @@ export function drawPaper(context: CanvasRenderingContext2D, slots: readonly Slo
       context.fillText(note, (left + right) / 2, Math.min(bottom - 12 * scale, Math.max(top, 0) + 120 * scale), right - left - 16 * scale);
       continue;
     }
-    const pictures = look.picturesOf(slot.id);
-    if (pictures) {
+    const show = (pictures: readonly Picture[]) => {
       for (const { image, scale, x, y, width, height } of pictures) {
         // Pixel for pixel if it's as sharp as the screen; otherwise stretched until the sharp one is ready.
         const by = Math.abs(unit / scale - 1) < 1e-4 ? 1 : unit / scale;
         context.drawImage(image, left + x * by, top + y * by, width * by, height * by);
       }
-      continue;
-    }
+    };
+    const printed = look.picturesOf(slot.id);
+    if (printed) show(printed);
+    else drawLines(slot, left, top, right, bottom);
+    show(look.inkOf(slot.id));
+  }
+
+  function drawLines(slot: Slot, left: number, top: number, right: number, bottom: number) {
     const style = look.paperOf(slot.id);
     const { across, down, margin } = linesOf(slot, style, look.side);
     // From far away, lines this close would only turn the page gray.

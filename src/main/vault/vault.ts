@@ -381,6 +381,16 @@ export class Vault {
     return loaded;
   }
 
+  /** What a page's file holds, for a picture of it; empty for a page nobody has changed. */
+  async pageText(docPath: string, pageId: string): Promise<string> {
+    return this.inTurn(checkId(pageId), () =>
+      readFile(this.locate(`${docPath}/pages/${pageId}.json`), "utf8").catch((error) => {
+        if (error.code === "ENOENT") return "";
+        throw error;
+      }),
+    );
+  }
+
   /** Reads a page that's already open, unless its file still holds what `rev` stands for. */
   async readPageIfChanged(docPath: string, pageId: string, rev: string): Promise<LoadedPage | null> {
     const { isUntouched, ...loaded } = await this.inTurn(checkId(pageId), () => this.read(docPath, pageId));
