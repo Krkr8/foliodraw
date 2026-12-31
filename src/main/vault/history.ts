@@ -12,14 +12,16 @@ const RECORD_EVERY_MS = 10 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const KEEP_DAYS = 90;
 const ENDING = ".json.gz";
+/** After the time in the name of a version that lost against another device's. */
+const CONFLICT = "-conflict";
 
 const digest = (text: string) => createHash("sha256").update(text).digest("base64");
 const dayOf = (time: number) => new Date(time).toDateString();
 
-/** Earlier versions of pages, as `<pageId>/<time>.json.gz`. */
+/** Earlier versions of pages, as `<pageId>/<time>.json.gz`, or `<time>-conflict.json.gz`. */
 export class History {
   /** The newest version of each page: when it was recorded and what it held. */
-  private readonly newest = new Map<string, { time: number; digest: string }>();
+  private readonly newest = new Map<string, { time: number; digest: string; isConflict: boolean }>();
 
   constructor(
     private readonly dir: string,
@@ -27,16 +29,16 @@ export class History {
   ) {}
 
   /** Records the page, unless its newest version is the same. */
-  async record(page: PageFile): Promise<void> {
+  async record(page: PageFile, isConflict = false): Promise<void> {
     const pageId = checkId(page.folio.id);
     const text = JSON.stringify(page);
     const newest = await this.newestOf(pageId);
-    if (newest?.digest === digest(text)) return;
+    if (newest?.digest === digest(text) && (!isConflict || newest.isConflict)) return;
     // Never the same name twice, even within a millisecond.
     const time = Math.max(this.now(), (newest?.time ?? 0) + 1);
     await mkdir(join(this.dir, pageId), { recursive: true });
-    await writeAtomic(join(this.dir, pageId, `${time}${ENDING}`), await promisify(gzip)(text));
-    this.newest.set(pageId, { time, digest: digest(text) });
+    await writeAtomic(join(this.dir, pageId, `${time}${isConflict ? CONFLICT : ""}${ENDING}`), await promisify(gzip)(text));
+    this.newest.set(pageId, { time, digest: digest(text), isConflict });
   }
 
   /** Records the page if the newest version is 10 minutes old. */
@@ -49,8 +51,8 @@ export class History {
   async list(pageId: string): Promise<Version[]> {
     const names = await readdir(join(this.dir, checkId(pageId))).catch(() => []);
     return names
-      .filter((name) => /^\d+\.json\.gz$/.test(name))
-      .map((name) => ({ id: name.slice(0, -ENDING.length), time: Number.parseInt(name) }))
+      .filter((name) => /^\d+(-conflict)?\.json\.gz$/.test(name))
+      .map((name) => ({ id: name.slice(0, -ENDING.length), time: Number.parseInt(name), ...(name.includes(CONFLICT) && { isConflict: true as const }) }))
       .sort((a, b) => b.time - a.time);
   }
 
@@ -82,7 +84,7 @@ export class History {
     const [last] = await this.list(pageId);
     if (!last) return undefined;
     const page = await this.read(pageId, last.id).catch(() => null);
-    const newest = { time: last.time, digest: page ? digest(JSON.stringify(page)) : "" };
+    const newest = { time: last.time, digest: page ? digest(JSON.stringify(page)) : "", isConflict: !!last.isConflict };
     this.newest.set(pageId, newest);
     return newest;
   }

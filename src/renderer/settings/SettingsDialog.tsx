@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { ERASER_SIZES, type Settings } from "../../shared/settings";
 import type { UpdateStatus } from "../../shared/update";
 import { Dialog } from "../Dialog";
+import { SyncSettings } from "../sync/SyncSettings";
 import { changeSettings, useSettings } from "./useSettings";
 import "./settings.css";
 
@@ -73,6 +74,7 @@ export function SettingsDialog({ vault, onVault, onClose }: { vault: string; onV
         </div>
         {problem && <p role="alert">{problem}</p>}
       </section>
+      <SyncSettings />
       <section>
         <h3>Updates</h3>
         {toggle("checkForUpdates", "Check for updates by itself", "Once a day. Nothing is installed until you say so.")}

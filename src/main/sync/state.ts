@@ -140,7 +140,7 @@ export class SyncState {
     this.detailsSaved.set(docId, digestOf(text));
   }
 
-  /** The page as it was after the last time, with only what `mergePages` needs to tell who changed what. */
+  /** The page as it was when something last came in from another device, with only what `mergePages` needs to tell who changed what. */
   base(docId: string, pageId: string): Promise<PageFile | null> {
     return json(this.baseFile(docId, pageId));
   }
@@ -154,6 +154,17 @@ export class SyncState {
       await mkdir(dirname(file), { recursive: true });
       await writeQuickly(file, text);
     });
+  }
+
+  /** Notes shapes that nobody else had until now. Later changes to them aren't known to the others until something comes back from them. */
+  async addToBase(docId: string, page: PageFile): Promise<void> {
+    const base = await this.base(docId, page.folio.id);
+    if (!base) return this.saveBase(docId, page);
+    const known = new Set(base.elements.map(({ id }) => id));
+    const added = page.elements.filter(({ id }) => !known.has(id));
+    if (!added.length) return;
+    const shapes = { ...base.marks?.shapes, ...Object.fromEntries(added.flatMap(({ id }) => (page.marks?.shapes?.[id] ? [[id, page.marks.shapes[id]]] : []))) };
+    await this.saveBase(docId, { ...page, elements: [...base.elements, ...added], marks: { ...base.marks, shapes } });
   }
 
   private baseFile(docId: string, pageId: string) {

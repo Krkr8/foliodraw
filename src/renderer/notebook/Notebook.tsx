@@ -7,6 +7,7 @@ import type { OpenDocument, PageChange, PageHead } from "../../shared/types";
 import { Board } from "../editor/Board";
 import { onSaveAll, openPage, sessionOf, type Session } from "../editor/sessions";
 import { PaperIcon } from "../icons";
+import { penUp } from "../penUp";
 import { createPageImages, type PageImages } from "../pdf/pageImages";
 import { readSizes } from "../pdf/importPdf";
 import { UnusablePdf } from "../pdf/pdfFile";
@@ -190,7 +191,10 @@ export function Notebook({ path, opened, onNotice }: Props) {
       drawPaper();
       updateControls();
     }
-    if (pages.length && JSON.stringify(pages) !== JSON.stringify(now.current.pages)) await arrange(pages);
+    if (pages.length && JSON.stringify(pages) !== JSON.stringify(now.current.pages)) {
+      await penUp();
+      await arrange(pages);
+    }
   };
 
   const looking = useRef(Promise.resolve());

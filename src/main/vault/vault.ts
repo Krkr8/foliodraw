@@ -659,9 +659,9 @@ export class Vault {
     return this.history.read(pageId, id);
   }
 
-  /** Adds a page to its history as it is, before something big changes. */
-  keepVersion(page: PageFile): Promise<void> {
-    return this.inTurn(page.folio.id, () => this.history.record(page));
+  /** Adds a page to its history as it is, before something big changes, or as it would be if another device hadn't won. */
+  keepVersion(page: PageFile, isConflict = false): Promise<void> {
+    return this.inTurn(page.folio.id, () => this.history.record(page, isConflict));
   }
 
   /** Clears out old versions, and what's left of imports that never ended, for example because the power went out. */

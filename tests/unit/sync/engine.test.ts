@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { folderStorage } from "../../../src/main/sync/folderStorage";
 import type { Storage } from "../../../src/main/sync/storage";
+import type { PageFile } from "../../../src/shared/types";
 import { contents, draw, firstPage, paths, seen, settle, shapesOn, World, writtenAt, type Device } from "./devices";
 
 let world: World;
@@ -88,8 +89,44 @@ describe("changes", () => {
     const color = async (device: Device) => (await firstPage(device, path)).page.elements[0]!.strokeColor;
     const other = (await color(b)) === "red" ? "blue" : "red";
     const id = (await b.vault.open(path)).pages[0]!.id;
-    const versions = await Promise.all((await b.vault.versions(id)).map((version) => b.vault.readVersion(id, version.id)));
+    const versions = await Promise.all((await b.vault.versions(id)).filter(({ isConflict }) => isConflict).map((version) => b.vault.readVersion(id, version.id)));
     expect(versions.map(({ elements }) => elements[0]?.strokeColor)).toContain(other);
+  });
+
+  it.each([true, false])("to the same thing are noticed if both upload before they look, and whoever lost has it in the history", async (order) => {
+    await draw(a, path, { s: { strokeColor: "red" } });
+    await draw(b, path, { s: { strokeColor: "blue" } });
+    const real = folderStorage(world.shared);
+    let isFirst = true;
+    const slow = await world.device("bert", {
+      ...real,
+      write: async (key, content) => {
+        if (isFirst) {
+          isFirst = false;
+          await a.sync.now();
+        }
+        return real.write(key, content);
+      },
+    });
+    await settle(...(order ? [slow, a] : [a, slow]));
+    const id = (await a.vault.open(path)).pages[0]!.id;
+    const color = (await firstPage(a, path)).page.elements[0]!.strokeColor;
+    const colors = async ({ vault }: Device) => Promise.all((await vault.versions(id)).map(async (version) => ({ color: (await vault.readVersion(id, version.id)).elements[0]?.strokeColor, isConflict: !!version.isConflict })));
+    const other = color === "red" ? "blue" : "red";
+    expect([...(await colors(a)), ...(await colors(slow))]).toContainEqual({ color: other, isConflict: true });
+    expect((await colors(other === "red" ? a : slow)).map(({ color }) => color)).toContain(other);
+  });
+
+  it.each([true, false])("to a shape that was drawn later are noticed as well", async (order) => {
+    await draw(a, path, { t: {} });
+    await settle(a, b);
+    await draw(a, path, { t: { strokeColor: "red" } });
+    await draw(b, path, { t: { strokeColor: "blue" } });
+    await settle(...(order ? [a, b] : [b, a]));
+    const id = (await a.vault.open(path)).pages[0]!.id;
+    const colorOf = (page: PageFile) => page.elements.find(({ id }) => id === "t")!.strokeColor;
+    const marked = await Promise.all([a, b].map(async ({ vault }) => Promise.all((await vault.versions(id)).filter(({ isConflict }) => isConflict).map(async (version) => colorOf(await vault.readVersion(id, version.id))))));
+    expect(marked.flat()).toEqual([colorOf((await firstPage(a, path)).page) === "red" ? "blue" : "red"]);
   });
 
   it("one after the other aren't a conflict", async () => {
@@ -101,7 +138,7 @@ describe("changes", () => {
     await draw(a, path, { s: { strokeColor: "green" } });
     await draw(b, path, { t: {} });
     await settle(b, a);
-    for (const keep of kept) expect(keep).not.toHaveBeenCalled();
+    for (const keep of kept) expect(keep).not.toHaveBeenCalledWith(expect.anything(), true);
     expect((await firstPage(b, path)).page.elements.find(({ id }) => id === "s")!.strokeColor).toBe("green");
   });
 
@@ -300,6 +337,26 @@ describe("deleting a document", () => {
     expect(isFirst).toBe(false);
     expect(await shapesOn(b, path)).toEqual(["s", "t"]);
     expect(await seen(b)).toEqual(await seen(again));
+  });
+
+  it("counts less than something written while another device's version was being put in", async () => {
+    await draw(a, path, { fromA: {} });
+    await a.sync.now();
+    const real = folderStorage(world.shared);
+    const slow = await world.device("bert", {
+      ...real,
+      read: async (key) => {
+        const bytes = await real.read(key);
+        if (key.startsWith("pages/")) await draw(b, path, { fromB: {} });
+        return bytes;
+      },
+    });
+    await slow.sync.now();
+    await slow.sync.now();
+    expect(await shapesOn(slow, path)).toEqual(expect.arrayContaining(["fromA", "fromB"]));
+    await a.vault.trash(path);
+    await settle(a, slow);
+    for (const device of [a, slow]) expect(await shapesOn(device, path)).toEqual(expect.arrayContaining(["fromA", "fromB"]));
   });
 
   it("can be taken back by moving it out of the trash", async () => {

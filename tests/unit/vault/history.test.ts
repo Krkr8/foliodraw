@@ -36,6 +36,19 @@ describe("History", () => {
     expect((await history.list("page-1")).map((v) => v.time)).toEqual([time, time - MINUTE]);
     expect(await versions(history)).toEqual([2, 1]);
   });
+  it("marks a version that lost against another device's, also if it was there before", async () => {
+    const history = new History(root, now);
+    await history.record(page(1));
+    await history.record(page(1), true);
+    await history.record(page(1), true);
+    await history.record(page(1));
+    expect((await new History(root, now).list("page-1")).map(({ isConflict }) => !!isConflict)).toEqual([true, false]);
+    expect(await versions(new History(root, now))).toEqual([1, 1]);
+    time += 91 * DAY;
+    await history.record(page(2));
+    await history.prune();
+    expect(await versions(history)).toEqual([2]);
+  });
   it("doesn't record the same content twice, also after a restart", async () => {
     await new History(root, now).record(page(1));
     time += MINUTE;

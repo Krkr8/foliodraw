@@ -23,5 +23,6 @@ export const NewFolderIcon = icon(<><path d="M20 12.5V9a2 2 0 0 0-2-2h-6.2L10 5H
 export const ChevronIcon = icon(<path d="m9.5 6.5 5.5 5.5-5.5 5.5" />);
 export const EraserIcon = icon(<><path d="M9 19.5h10.5" /><path d="m13.2 5.3 5.5 5.5a1.5 1.5 0 0 1 0 2.1l-6.6 6.6H8.6l-3.8-3.8a1.5 1.5 0 0 1 0-2.1l8.4-8.3Z" /><path d="m9 9.5 6.2 6.2" /></>);
 export const SettingsIcon = icon(<><path d="M4 7.5h9M17.5 7.5H20M4 16.5h2.5M11 16.5h9" /><circle cx="15.2" cy="7.5" r="2.2" /><circle cx="8.8" cy="16.5" r="2.2" /></>);
+export const SyncIcon = icon(<><path d="M19.5 11A7.6 7.6 0 0 0 6 7.2L4.5 9M4.5 13A7.6 7.6 0 0 0 18 16.8l1.5-1.8" /><path d="M4.5 5v4h4M19.5 19v-4h-4" /></>);
 export const HistoryIcon = icon(<><path d="M12 8v4.2l2.8 1.8" /><path d="M4.2 10.5a8 8 0 1 1 .6 5" /><path d="M4 5.5v5h5" /></>);
 export const ExportIcon = icon(<><path d="M12 14.5V4.5M8.5 8 12 4.5 15.5 8" /><path d="M5 13v5a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 19 18v-5" /></>);

@@ -71,9 +71,10 @@ export function HistoryDialog({ pageId, loadImages, onRestore, onClose }: Props)
             if (next) setChosen(next.id);
           }}
         >
-          {versions?.map(({ id, time }) => (
+          {versions?.map(({ id, time, isConflict }) => (
             <li key={id} role="option" aria-selected={id === chosen} onClick={() => setChosen(id)}>
               {dateTime.format(time)}
+              {isConflict && <small>Changed on two computers. This is the version that lost.</small>}
             </li>
           ))}
         </ul>

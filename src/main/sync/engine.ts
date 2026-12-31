@@ -23,6 +23,9 @@ export interface SyncOptions {
   changed?: (paths: string[]) => void;
   /** Sync renamed or moved a document. */
   moved?: (from: string, to: string) => void;
+  /** A document that another device deleted is about to go to the trash. What's saved in it until this ends still counts. */
+  beforeTrash?: (path: string) => Promise<void>;
+  trashed?: (path: string) => void;
   onStatus?: (status: SyncStatus) => void;
 }
 
@@ -49,6 +52,30 @@ export interface Sync {
 
 export const createSync = (vault: Vault, storage: Storage, deviceId: string, options: SyncOptions = {}): Sync => new Engine(vault, storage, deviceId, options);
 
+/** The ids of the documents in a storage, without the deleted ones. */
+export async function knownDocuments(storage: Storage): Promise<Set<string>> {
+  const infos = new Map<string, Info>();
+  for (const { id: device } of await storage.devices()) {
+    const bytes = await storage.read(`devices/${device}.json`);
+    const file = bytes && readDevice(bytes, device);
+    await each(Object.keys(file?.documents ?? {}), 16, async (id) => {
+      const bytes = await storage.read(`documents/${id}/${device}.json`);
+      const copy = bytes && readCopy(bytes, id);
+      const known = infos.get(id);
+      if (copy) infos.set(id, known ? mergeInfo(known, copy) : copy);
+    });
+  }
+  return new Set([...infos].flatMap(([id, { trashed }]) => (trashed.v ? [] : [id])));
+}
+
+/** For the user, instead of the system's own words. */
+function explain(error: unknown, place: string): string {
+  const { code, message } = error as NodeJS.ErrnoException;
+  if (code === "ENOSPC" || code === "EDQUOT") return `There's no space left for ${place}.`;
+  if (code === "EACCES" || code === "EPERM" || code === "EROFS") return `FolioDraw may not write to ${place}.`;
+  return code ? `Something went wrong with ${place} (${code}).` : message;
+}
+
 /** How soon to look after the storage changed. A device writes several files at once. */
 const STORAGE_QUIET_MS = 1000;
 
@@ -63,7 +90,7 @@ const watched = (storage: Storage, use: () => void): Storage => {
     try {
       return await action(...args);
     } catch (error) {
-      throw error instanceof StorageProblem ? error : new StorageProblem((error as Error).message, { cause: error });
+      throw error instanceof StorageProblem ? error : new StorageProblem(explain(error, "the folder for syncing"), { cause: error });
     }
   };
   return {
@@ -195,7 +222,7 @@ class Engine implements Sync {
       if (isAll) this.lookedAt = 0;
       this.failures++;
       await this.state.save().catch(() => {});
-      this.tell({ state: "problem", problem: (error as Error).message });
+      this.tell({ state: "problem", problem: error instanceof StorageProblem ? error.message : explain(error, "your vault") });
     }
   }
 }
@@ -461,8 +488,8 @@ class Round {
           await files.scan(place);
         }
         const isUnnoted = (this.state.isNew || !summary.mine) && path !== null && Object.keys(details.theirs).length > 0;
-        const { waiting, changed, hasNews } = await files.exchange(place);
-        if (isUnnoted && hasNews) this.countChange(summary);
+        const { waiting, changed, hasNews, isChanged } = await files.exchange(place);
+        if (isChanged || (isUnnoted && hasNews)) this.countChange(summary);
         Object.assign(summary.theirs, digests);
         this.waiting += waiting;
         this.changed.push(...changed);
@@ -484,7 +511,7 @@ class Round {
         // Most likely it was renamed or deleted just now. The next time will tell.
         summary.isOpen = true;
         if (path !== null) again(path);
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") this.problem = (error as Error).message;
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") this.problem = explain(error, "your vault");
       }
     });
   }
@@ -494,6 +521,7 @@ class Round {
     for (const { summary, files } of this.work.values()) {
       const { at } = summary;
       if (at === null || !summary.info.trashed.v) continue;
+      await this.options.beforeTrash?.(at);
       // Something may have been written in it since the start of this.
       if (await files.scan({ folder: this.vault.locate(at), path: at })) this.countChange(summary);
       if (!summary.info.trashed.v) {
@@ -502,6 +530,7 @@ class Round {
       }
       await this.vault.trash(at);
       summary.at = null;
+      this.options.trashed?.(at);
       this.changed.push(at);
     }
 

@@ -131,6 +131,8 @@ export type SaveResult = { rev: string } | { conflict: PageFile; rev: string };
 export interface Version {
   id: string;
   time: number;
+  /** Two devices changed the same thing. This is what the page would be if the other one had won. */
+  isConflict?: true;
 }
 
 export interface Asset {

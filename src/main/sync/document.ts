@@ -36,6 +36,8 @@ export interface Outcome {
   changed: string[];
   /** It has files the others didn't have. */
   hasNews: boolean;
+  /** Something was changed here since `scan`, and is part of what was written now. */
+  isChanged: boolean;
 }
 
 /** One document's files here and in the storage. */
@@ -121,7 +123,7 @@ export class DocumentFiles {
 
   /** Takes over what's new in the storage, then uploads what's new here. */
   async exchange(place: Place): Promise<Outcome> {
-    const outcome: Outcome = { waiting: 0, changed: [], hasNews: false };
+    const outcome: Outcome = { waiting: 0, changed: [], hasNews: false, isChanged: false };
     try {
       const missing = await this.takeFiles(place, outcome);
       await this.takePages(place, missing, outcome);
@@ -221,7 +223,7 @@ export class DocumentFiles {
         }
         done.push(device);
       }
-      if (pages.length && (await this.take(place, pageId, pages)) && place.path !== null) outcome.changed.push(`${place.path}/pages/${pageId}.json`);
+      if (pages.length && (await this.take(place, pageId, pages, outcome)) && place.path !== null) outcome.changed.push(`${place.path}/pages/${pageId}.json`);
       for (const device of done) if (theirs[device]) theirs[device].open = theirs[device].open.filter((id) => id !== pageId);
       await this.step();
     });
@@ -237,27 +239,36 @@ export class DocumentFiles {
   }
 
   /** Puts other devices' versions of a page together with the one here. Returns whether this one changed. */
-  private async take(place: Place, pageId: string, theirs: readonly PageFile[]): Promise<boolean> {
+  private async take(place: Place, pageId: string, theirs: readonly PageFile[], outcome: Outcome): Promise<boolean> {
     const name = `pages/${pageId}.json`;
-    const isClean = !this.changedHere.has(name);
-    const base = isClean ? null : await this.state.base(this.docId, pageId);
+    const { files, mine } = this.details;
     for (let tries = 0; tries < 5; tries++) {
       const here = await this.readHere(place, pageId);
+      const isNews = !!here && here.rev !== files[name]?.[2];
+      // Nothing was changed here since another device's version came in.
+      const isClean = !isNews && !this.changedHere.has(name) && mine.pages[pageId] !== files[name]?.[2];
+      const base = isClean ? null : await this.state.base(this.docId, pageId);
       let page = here?.page ?? null;
       const lost: ExcalidrawElement[] = [];
+      let isReplaced = false;
       for (const other of theirs) {
         // Most of the time only one side changed. Then its file is taken as it is, and nobody has to upload it again.
         if (!page || (isClean && mergePages(other, page).page === other)) page = other;
         else {
           const merged = mergePages(page, other, base);
           lost.push(...merged.lost);
+          isReplaced ||= merged.isReplaced;
           page = mergePages(other, page).page === other ? other : merged.page;
         }
       }
       if (!page || page === here?.page) return false;
+      // Only this device knows what it was before. A safety net, not worth failing for.
+      if (isReplaced && !lost.length) await this.vault.keepVersion(here!.page).catch(() => {});
       const digest = await this.write(place, page, here?.rev ?? "");
       if (digest === null) continue; // something was drawn in the meantime
-      if (lost.length) await this.vault.keepVersion(withLost(page, lost)).catch(() => {}); // a safety net, not worth failing for
+      // From now on the file looks as if nothing had been changed.
+      outcome.isChanged ||= isNews;
+      if (lost.length) await this.vault.keepVersion(withLost(page, lost), true).catch(() => {}); // a safety net, not worth failing for
       await this.state.saveBase(this.docId, page);
       this.details.files[name] = [0, 0, digest];
       return true;
@@ -320,7 +331,7 @@ export class DocumentFiles {
         await this.storage.write(`pages/${this.docId}/${id}/${this.device}.json`, bytes);
         mine.pages[id] = digestOf(bytes);
         outcome.hasNews = true;
-        await this.state.saveBase(this.docId, page);
+        await this.state.addToBase(this.docId, page);
         await this.step();
       },
     );

@@ -17,6 +17,7 @@ import type {
   TreeNode,
   Version,
 } from "./types";
+import type { SyncPreview, SyncView } from "./sync";
 import type { UpdateStatus } from "./update";
 
 /** Stops listening. */
@@ -118,8 +119,8 @@ export interface FolioBridge {
     /** Earlier versions of a page, the newest first. */
     versions(pageId: string): Promise<Version[]>;
     readVersion(pageId: string, id: string): Promise<PageFile>;
-    /** Adds this page to its history. */
-    keepVersion(page: PageFile): Promise<void>;
+    /** Adds this page to its history; `isConflict` for one that lost against another device's. */
+    keepVersion(page: PageFile, isConflict?: boolean): Promise<void>;
     addAsset(docPath: string, fileId: string, mime: string, bytes: Uint8Array): Promise<void>;
     readAsset(docPath: string, fileId: string): Promise<Asset>;
     /** The bytes from `from` up to `to`, or to the file's end. */
@@ -133,6 +134,20 @@ export interface FolioBridge {
     opened(path: string | null): Promise<void>;
     /** Paths that something other than FolioDraw's own saving changed. */
     onChange(listener: (paths: string[]) => void): Unsubscribe;
+  };
+  sync: {
+    get(): Promise<SyncView>;
+    /** What turning it on with this folder would do. Rejects with a message for the user if it can't be used. */
+    preview(folder: string): Promise<SyncPreview>;
+    /** Turns it on, with the folder from `preview`. */
+    use(folder: string): Promise<SyncView>;
+    off(): Promise<SyncView>;
+    now(): Promise<SyncView>;
+    onChange(listener: (view: SyncView) => void): Unsubscribe;
+    /** `save` runs before a document that another device deleted goes to the trash. */
+    onSave(save: (path: string) => Promise<void>): Unsubscribe;
+    /** It did. */
+    onTrashed(listener: (path: string) => void): Unsubscribe;
   };
   update: {
     get(): Promise<UpdateStatus>;

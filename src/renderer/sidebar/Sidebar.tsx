@@ -2,10 +2,11 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { DocumentKind, FolderNode, TreeNode } from "../../shared/types";
 import { Dialog } from "../Dialog";
 import { dropSessions, saveAll } from "../editor/sessions";
-import { FilesIcon, ImportPdfIcon, NewFolderIcon, NewNotebookIcon, NewWhiteboardIcon, SearchIcon, SettingsIcon } from "../icons";
+import { FilesIcon, ImportPdfIcon, NewFolderIcon, NewNotebookIcon, NewWhiteboardIcon, SearchIcon, SettingsIcon, SyncIcon } from "../icons";
 import { importPdf, isPdf } from "../pdf/importPdf";
 import { finishFirst } from "../running";
 import { useStored } from "../stored";
+import { describe, useSync } from "../sync/useSync";
 import { Menu, type MenuEntry } from "./Menu";
 import { Picker } from "./Picker";
 import { Tree, type Editing } from "./Tree";
@@ -48,6 +49,8 @@ export function Sidebar({ vaultName, nodes, openPath, openKey, onOpen, onChanged
   const [importing, setImporting] = useState("");
   const chooser = useRef<HTMLInputElement>(null);
   const importInto = useRef("");
+
+  const sync = useSync();
 
   const everything = all(nodes);
   const expand = (path: string) => {
@@ -216,6 +219,11 @@ export function Sidebar({ vaultName, nodes, openPath, openKey, onOpen, onChanged
         <button aria-label="Import PDF" title="Import PDF…" onClick={() => choosePdfs("")}>
           <ImportPdfIcon />
         </button>
+        {sync.folder && (
+          <button className="sync-sign" data-state={sync.status.state} aria-label={`Sync: ${describe(sync.status)}`} title={`Sync: ${describe(sync.status)}`} onClick={onSettings}>
+            <SyncIcon />
+          </button>
+        )}
         <button className="rail-end" aria-label="Settings" title="Settings" onClick={onSettings}>
           <SettingsIcon />
         </button>

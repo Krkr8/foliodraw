@@ -86,6 +86,20 @@ const bridge: FolioBridge = {
     opened: ask("vault:opened"),
     onChange: listen("vault:changed"),
   },
+  sync: {
+    get: ask("sync:get"),
+    preview: ask("sync:preview"),
+    use: ask("sync:use"),
+    off: ask("sync:off"),
+    now: ask("sync:now"),
+    onChange: listen("sync:changed"),
+    onSave: (save) =>
+      listen<string>("sync:save")(async (path) => {
+        await save(path).catch(() => {}); // then the file has all there is
+        ipcRenderer.send("sync:saved", path);
+      }),
+    onTrashed: listen("sync:trashed"),
+  },
   update: {
     get: ask("update:get"),
     check: ask("update:check"),

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { DocumentKind, TreeNode } from "../shared/types";
 import { SaveProblems } from "./editor/SaveProblems";
-import { dropSessions, followSessions, pathsById, relocateSessions, saveAll } from "./editor/sessions";
+import { currentSessions, dropSessions, followSessions, pathsById, relocateSessions, saveAll } from "./editor/sessions";
 import { Editor } from "./editor/Editor";
+import { penUp } from "./penUp";
 import { allFinished } from "./running";
 import { SettingsDialog } from "./settings/SettingsDialog";
 import { Sidebar, type Wanted } from "./sidebar/Sidebar";
@@ -34,6 +35,8 @@ function Workspace() {
   const [opened, setOpenedState] = useState<Opened>({ path: null, key: 0 });
   // Read and changed by work that waited for the disk, when a render's values are out of date.
   const current = useRef({ opened, nodes });
+  /** The name of the document that was open until another computer deleted it. */
+  const [deleted, setDeleted] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [wanted, setWanted] = useState<Wanted | null>(null);
   const start = (kind: DocumentKind) => setWanted({ kind, times: (wanted?.times ?? 0) + 1 });
@@ -46,7 +49,10 @@ function Workspace() {
     current.current.nodes = tree;
     setNodes(tree);
   };
-  const show = (path: string | null) => setOpened({ path, key: current.current.opened.key + 1 });
+  const show = (path: string | null) => {
+    setDeleted(null);
+    setOpened({ path, key: current.current.opened.key + 1 });
+  };
 
   const load = useCallback(async () => {
     const folder = await vault.root();
@@ -90,6 +96,20 @@ function Workspace() {
     };
   }, []);
   useEffect(() => window.folio.onBeforeClose(saveAll, allFinished), []);
+  useEffect(() => window.folio.sync.onSave(async (path) => (await penUp(), saveAll(path))), []);
+  useEffect(
+    () =>
+      window.folio.sync.onTrashed((path) => {
+        // Something drawn in the last moment is still in the history.
+        for (const { path: at, state, page } of currentSessions()) if (at === path && state !== "saved") void vault.keepVersion(page).catch(() => {});
+        dropSessions(path);
+        if (current.current.opened.path !== path) return;
+        show(null);
+        void vault.opened(null);
+        setDeleted(path.split("/").at(-1)!.replace(/\.folio$/, ""));
+      }),
+    [],
+  );
 
   const open = (path: string | null) => {
     if (path === current.current.opened.path) return;
@@ -137,6 +157,11 @@ function Workspace() {
         <main className="screen" data-screen="empty">
           <div>
             <h1>Nothing is open</h1>
+            {deleted && (
+              <p role="status">
+                <bdi>{deleted}</bdi> was deleted on another computer. This computer still has it in the vault's trash (.foliodraw/trash).
+              </p>
+            )}
             <p>Pick something from the files on the left, start with a new whiteboard or notebook, or write on a PDF.</p>
             <div className="screen-actions">
               <button className="primary" onClick={() => start("whiteboard")}>
