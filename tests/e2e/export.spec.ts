@@ -178,3 +178,11 @@ test("Arabic text in a PDF can be searched and copied", async () => {
   for (const word of lines.flatMap((line) => line.split(" "))) expect.soft(text).toContain(word.normalize("NFKC"));
   await app.close();
 });
+
+test("the handwriting font is ready before the first text, which would get the wrong size otherwise", async () => {
+  for (const options of [{}, { notebook: 1 }]) {
+    const { page, close } = await launchApp(options);
+    await expect.poll(() => page.evaluate(() => ["x = 2", "سلام"].map((text) => document.fonts.check("20px Excalifont", text)))).toEqual([true, true]);
+    await close();
+  }
+});
