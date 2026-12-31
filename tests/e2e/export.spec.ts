@@ -163,3 +163,18 @@ test("exports a whiteboard as a PDF page of its size", async () => {
   expect(pdf.title).toBe("Test");
   await launched.close();
 });
+
+test("Arabic text in a PDF can be searched and copied", async () => {
+  const app = await launchApp();
+  const { page } = app;
+  const lines = ["سلام", "مرحبا بالعالم", "المعادلة x = 2 مهمة 123", "الإسلام", "پژوهش گچ", "שלום עולם", "Hello office"];
+  for (const [i, text] of lines.entries()) {
+    await page.keyboard.press("t");
+    await page.mouse.click(700, 180 + i * 60);
+    await page.keyboard.insertText(text);
+    await page.keyboard.press("Escape");
+  }
+  const text = (await readPdf(await exportAs(app, "PDF"))).text.join("").normalize("NFKC");
+  for (const word of lines.flatMap((line) => line.split(" "))) expect.soft(text).toContain(word.normalize("NFKC"));
+  await app.close();
+});

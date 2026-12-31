@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { degrees, ParseSpeeds, PDFArray, PDFDict, PDFDocument, PDFName, PDFNumber, PDFObject, PDFObjectCopier, PDFPage, PDFPageLeaf, PDFRef, PDFStream } from "@cantoo/pdf-lib";
 import { mergeFields, type Place } from "./formFields";
 import { destinations, removePages } from "./removePages";
+import { makeSearchable } from "./rightToLeft";
 
 export interface FinalPage {
   /** A page of a PDF, counted from 1, that's taken as it is. The app sees `of` pages in that PDF. */
@@ -30,7 +31,9 @@ const load = (bytes: Uint8Array) => PDFDocument.load(bytes, { updateMetadata: fa
  * where needed, so its links, chapters and forms go on working.
  */
 export async function assemblePdf({ parts, title, pages }: Assembly): Promise<Uint8Array> {
-  const prints = (await Promise.all(parts.map(load))).flatMap((part) => part.getPages());
+  const printed = await Promise.all(parts.map(load));
+  printed.forEach(makeSearchable);
+  const prints = printed.flatMap((part) => part.getPages());
   const wanted = pages ?? prints.map((): FinalPage => ({ printed: true }));
 
   const uses = new Map<string, Set<number>>();
