@@ -207,3 +207,16 @@ it("frees everything when it's closed", async () => {
   expect(closed).toEqual(["a"]);
   expect(images.picturesOf("a")).toEqual([]);
 });
+
+it("lets go of every picture, also the one being drawn, and draws them again when they're wanted", async () => {
+  images.want([shown("a"), shown("b")], 1);
+  await jobs[0]!.done();
+  images.forget();
+  expect(images.picturesOf("a")).toEqual([]);
+  expect(closed).toEqual(["a"]);
+  expect(jobs[1]!.aborted).toBe(true);
+  images.want([shown("a"), shown("b")], 1);
+  await jobs[2]!.done();
+  await jobs[3]!.done();
+  expect([scales("a"), scales("b")]).toEqual([[1], [1]]);
+});

@@ -5,7 +5,7 @@ import { byPosition } from "../../shared/positions";
 import { layout, slotAt, type Slot } from "../../shared/strip";
 import type { OpenDocument, PageChange, PageHead } from "../../shared/types";
 import { Board } from "../editor/Board";
-import { onSaveAll, openPage, type Session } from "../editor/sessions";
+import { onSaveAll, openPage, sessionOf, type Session } from "../editor/sessions";
 import { PaperIcon } from "../icons";
 import { createPageImages, type PageImages } from "../pdf/pageImages";
 import { readSizes } from "../pdf/importPdf";
@@ -19,6 +19,8 @@ import { notebookSource } from "./exportNotebook";
 import { NotebookDialog } from "./NotebookDialog";
 import { finishFirst } from "../running";
 import { PageBar } from "./PageBar";
+import { afterDrawing, createPace } from "./pace";
+import { createPagePictures, type PagePictures } from "./pagePictures";
 import { createPageStore, isBusy, type PageStore } from "./pageStore";
 import { Paper, type PaperHandle } from "./Paper";
 import { lastPlace, rememberPlace } from "./places";
@@ -44,7 +46,7 @@ export function Notebook({ path, opened, onNotice }: Props) {
   const now = useRef({ path, pages: opened.pages, document: opened.document, page: opened.pages[0]!.id, look: null as Look | null });
   now.current.path = path;
   const paper = useRef<PaperHandle>(null);
-  const board = useRef<{ api: ExcalidrawImperativeAPI; store: PageStore<Session>; images: PageImages } | null>(null);
+  const board = useRef<{ api: ExcalidrawImperativeAPI; store: PageStore<Session>; images: PageImages; written: PagePictures } | null>(null);
   const [start] = useState(() => ({ elements: [], appState: { viewBackgroundColor: "transparent" } }));
 
   /** What the controls show. */
@@ -74,7 +76,7 @@ export function Notebook({ path, opened, onNotice }: Props) {
   const drawPaper = () => {
     const { look, pages, document } = now.current;
     if (!look || !board.current) return;
-    const { store, images } = board.current;
+    const { store, images, written } = board.current;
     const { side, paper: usual } = document.notebook!;
     const own = new Map(pages.map(({ id, paper }) => [id, paper?.v]));
     const printed = new Set(pages.flatMap(({ id, pdf }) => (pdf ? [id] : [])));
@@ -83,6 +85,7 @@ export function Notebook({ path, opened, onNotice }: Props) {
       side: side.v,
       paperOf: (id) => own.get(id) ?? usual.v,
       picturesOf: (id) => (printed.has(id) ? images.picturesOf(id) : null),
+      inkOf: (id) => (loaded.has(id) && !arriving.current.has(id) ? [] : written.picturesOf(id)),
       noteOn: (id) =>
         store.failed.has(id)
           ? "This page can't be read."
@@ -102,6 +105,52 @@ export function Notebook({ path, opened, onNotice }: Props) {
     images.want(printed.size ? wantedPages(store.slots, look).filter(({ id }) => printed.has(id)) : [], look.zoom * devicePixelRatio);
   };
 
+  // --- Scrolling fast ---
+
+  /*
+   * Excalidraw prepares every stroke when it first comes into view, and can't
+   * keep up when someone races through full pages. Meanwhile, the pages show
+   * pictures of what's written on them, and their real strokes come when the
+   * scrolling ends.
+   */
+  const [pace] = useState(() => createPace(() => rest()));
+  /** Pages whose real strokes were just put on the canvas, but may not be drawn yet. */
+  const arriving = useRef(new Set<string>());
+  const known = useRef(new Set<string>());
+
+  const wantWritten = () => {
+    const { look } = now.current;
+    if (!look || !board.current) return;
+    const { store, written } = board.current;
+    const loaded = new Set(store.loaded());
+    written.want(pace.isFast() ? wantedPages(store.slots, look, 4).filter(({ id }) => !loaded.has(id)) : [], look.zoom * devicePixelRatio);
+  };
+  /** Loads what's in view, then lets go of the pictures. */
+  const rest = () => {
+    const { look } = now.current;
+    if (!look || !board.current) return;
+    wantWritten();
+    void board.current.store.show(viewOf(look)).then(() =>
+      afterDrawing(() => {
+        if (!board.current || pace.isFast()) return;
+        board.current.written.forget();
+        drawPaper();
+      }),
+    );
+  };
+  const noticeArrivals = () => {
+    const { store, written } = board.current!;
+    const loaded = store.loaded();
+    const fresh = loaded.filter((id) => !known.current.has(id) && written.picturesOf(id).length);
+    known.current = new Set(loaded);
+    if (!fresh.length) return;
+    for (const id of fresh) arriving.current.add(id);
+    afterDrawing(() => {
+      for (const id of fresh) arriving.current.delete(id);
+      drawPaper();
+    });
+  };
+
   /** Follows the window: loads pages, remembers the place, and keeps the pages in reach. */
   const looked = (state: AppState) => {
     const { look: before } = now.current;
@@ -117,6 +166,8 @@ export function Notebook({ path, opened, onNotice }: Props) {
     const view = viewOf(now.current.look);
     now.current.page = slotAt(slots, (view.top + view.bottom) / 2).id;
     rememberPlace(docId, placeOf(slots, now.current.page, now.current.look));
+    if (before && before.scrollY !== look.scrollY) pace.moved(view.top);
+    if (pace.isFast()) wantWritten();
     wantPictures();
     drawPaper();
     updateControls();
@@ -313,11 +364,22 @@ export function Notebook({ path, opened, onNotice }: Props) {
   };
 
   const onReady = (api: ExcalidrawImperativeAPI) => {
+    const written = createPagePictures({
+      // What isn't saved yet is only in the page's session.
+      read: async (id) => (sessionOf(id) ? JSON.stringify(sessionOf(id)!.page) : vault.pageText(now.current.path, id)),
+      onReady() {
+        drawPaper();
+        // It may be a light page, which needn't wait.
+        if (now.current.look && pace.isFast()) void store.show(viewOf(now.current.look));
+      },
+    });
     const store = createPageStore<Session>({
       api,
       slots: layout(now.current.pages),
       load,
+      mayLoad: (id) => !pace.isFast() || written.isLight(id),
       onLoaded() {
+        noticeArrivals();
         drawPaper();
         for (const id of store.failed) {
           if (!told.current.has(id)) onNotice(`Page ${numberOf(id)} can't be read. Its file is still in the notebook's folder.`);
@@ -345,7 +407,7 @@ export function Notebook({ path, opened, onNotice }: Props) {
       },
       mayDraw: () => !isBusy(api),
     });
-    board.current = { api, store, images };
+    board.current = { api, store, images, written };
     if (window.folio.isTest) (window as unknown as { __slots: () => readonly Slot[] }).__slots = () => store.slots;
     const { zoom, ...scroll } = startAt(store.slots, lastPlace(docId), api.getAppState());
     api.updateScene({ appState: { ...scroll, zoom: { value: zoom as NormalizedZoomValue } } });
@@ -368,10 +430,13 @@ export function Notebook({ path, opened, onNotice }: Props) {
     });
     // Excalidraw hears about it first, so a stroke has ended by then.
     const onUp = () => setTimeout(images.wake);
+    // The page has to be there when someone starts to write.
+    addEventListener("pointerdown", pace.stop, true);
     addEventListener("pointerup", onUp);
     addEventListener("blur", save);
     addEventListener("focus", onFocus);
     return () => {
+      removeEventListener("pointerdown", pace.stop, true);
       removeEventListener("pointerup", onUp);
       removeEventListener("blur", save);
       removeEventListener("focus", onFocus);
@@ -381,6 +446,7 @@ export function Notebook({ path, opened, onNotice }: Props) {
       cancelAnimationFrame(turning.current);
       store.close();
       images.close();
+      written.close();
       pdfs.close();
       board.current = null;
     };

@@ -93,6 +93,8 @@ export interface FolioBridge {
     /** Where the document with this id is now, or null. */
     pathOf(docId: string): Promise<string | null>;
     readPage(docPath: string, pageId: string): Promise<LoadedPage>;
+    /** What a page's file holds, for a picture of it; empty for a page nobody has changed. */
+    pageText(docPath: string, pageId: string): Promise<string>;
     /** Null if the page's file still holds what `rev` stands for. */
     readPageIfChanged(docPath: string, pageId: string, rev: string): Promise<LoadedPage | null>;
     /** Saves a page, unless its file no longer holds what `rev` stands for. */

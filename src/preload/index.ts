@@ -62,6 +62,7 @@ const bridge: FolioBridge = {
     open: ask("vault:open"),
     pathOf: ask("vault:pathOf"),
     readPage: ask("vault:readPage"),
+    pageText: ask("vault:pageText"),
     readPageIfChanged: ask("vault:readPageIfChanged"),
     writePage: ask("vault:writePage"),
     addPage: ask("vault:addPage"),

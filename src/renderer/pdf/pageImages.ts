@@ -28,6 +28,8 @@ export interface PageImages {
   want(pages: readonly WantedPage[], unit: number): void;
   /** Something that kept it from drawing is over. */
   wake(): void;
+  /** Lets go of every picture. */
+  forget(): void;
   /** Tries pages that failed again. */
   retry(): void;
   close(): void;
@@ -98,6 +100,12 @@ export function createPageImages({ draw, onReady, onFailed, mayDraw = () => true
     pictures?.[kind]?.image.close();
     delete pictures?.[kind];
     if (pictures && !pictures.whole && !pictures.part) kept.delete(id);
+  };
+  const dropAll = () => {
+    for (const id of [...kept.keys()]) {
+      drop(id, "part");
+      drop(id, "whole");
+    }
   };
   /** Makes room. What's in view always stays. */
   const tidy = () => {
@@ -212,6 +220,11 @@ export function createPageImages({ draw, onReady, onFailed, mayDraw = () => true
       go();
     },
     wake: go,
+    forget() {
+      work?.stop.abort();
+      work = null;
+      dropAll();
+    },
     retry() {
       if (!failed.size) return;
       failed.clear();
@@ -222,10 +235,7 @@ export function createPageImages({ draw, onReady, onFailed, mayDraw = () => true
       clearTimeout(timer);
       work?.stop.abort();
       work = null;
-      for (const id of [...kept.keys()]) {
-        drop(id, "part");
-        drop(id, "whole");
-      }
+      dropAll();
     },
   };
 }

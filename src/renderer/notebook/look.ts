@@ -27,11 +27,8 @@ const widest = (slots: readonly Slot[]) => Math.max(...slots.map(({ width }) => 
 
 export const viewOf = ({ scrollY, zoom, height }: Look): View => ({ top: -scrollY, bottom: height / zoom - scrollY });
 
-/** Pages beyond the view that get drawn ahead, in each direction. */
-const AHEAD = 2;
-
-/** The pages in view and what the window shows of each, the ones nearest to its middle first, then the pages around them. */
-export function wantedPages(slots: readonly Slot[], look: Look): WantedPage[] {
+/** The pages in view and what the window shows of each, the ones nearest to its middle first, then as many as `ahead` on each side of them. */
+export function wantedPages(slots: readonly Slot[], look: Look, ahead = 2): WantedPage[] {
   const { top, bottom } = viewOf(look);
   const [left, right] = [-look.scrollX, look.width / look.zoom - look.scrollX];
   const middle = (top + bottom) / 2;
@@ -48,7 +45,7 @@ export function wantedPages(slots: readonly Slot[], look: Look): WantedPage[] {
       const y = Math.max(0, top - slot.y);
       return page(slot, { x, y, width: Math.max(0, Math.min(slot.width, right - slot.x) - x), height: Math.min(slot.height, bottom - slot.y) - y });
     });
-  const around = Array.from({ length: AHEAD }, (_, i) => [slots[last + i], slots[first - 1 - i]]).flat();
+  const around = Array.from({ length: ahead }, (_, i) => [slots[last + i], slots[first - 1 - i]]).flat();
   return [...inView, ...around.flatMap((slot) => (slot ? [page(slot, null)] : []))];
 }
 
