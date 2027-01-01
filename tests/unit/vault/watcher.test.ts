@@ -1,4 +1,4 @@
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
@@ -13,16 +13,17 @@ async function setup() {
   const path = await vault.createDocument("", "Ideas");
   await wait(100);
   const seen: string[][] = [];
-  const stop = watchVault(vault, (paths) => seen.push(paths));
+  const any: string[] = [];
+  const stop = watchVault(vault, (paths) => seen.push(paths), (paths) => void any.push(...paths));
   onTestFinished(async () => {
     stop();
     await rm(root, { recursive: true, force: true, maxRetries: 5 });
   });
   await wait(300);
-  seen.length = 0;
+  seen.length = any.length = 0;
   const { page } = await openFirst(vault, path);
   await vault.idle();
-  return { root, vault, path, page, seen, pagePath: `${path}/pages/${page.folio.id}.json` };
+  return { root, vault, path, page, seen, any, pagePath: `${path}/pages/${page.folio.id}.json` };
 }
 
 it("doesn't report pages FolioDraw saved itself", async () => {
@@ -30,6 +31,16 @@ it("doesn't report pages FolioDraw saved itself", async () => {
   await vault.writePage(path, { ...page, appState: { viewBackgroundColor: "#eeeeee" } });
   await wait(600);
   expect(seen.flat()).toEqual([]);
+});
+
+it("tells nobody that a folder changed because of a file that's only there for a moment", async () => {
+  const { root, path, seen, any } = await setup();
+  const folder = join(root, path, "pages");
+  await writeFile(join(folder, ".half-written.tmp"), "");
+  await rm(join(folder, ".half-written.tmp"));
+  await utimes(folder, new Date(), new Date()); // Linux says it only then
+  await wait(600);
+  expect([...seen.flat(), ...any]).toEqual([]);
 });
 
 it("reports a page changed by something else, right after our own save", async () => {

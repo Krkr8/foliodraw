@@ -214,3 +214,40 @@ it("doesn't count what someone else shares with the user", async () => {
   expect(await other.devices()).toEqual([]);
   expect(await other.read("devices/anna.json")).toBeNull();
 });
+
+it("gives up on a large file whose parts never arrive, and tries again later", async () => {
+  const { google, storage } = await set();
+  let parts = 0;
+  google.fault = ({ method, headers }) => (method === "PUT" && !headers["content-range"]!.includes("*") ? (parts++, "lost") : undefined);
+  await expect(storage.write("assets/d/big.pdf", new Uint8Array(6_000_000))).rejects.toThrow(/no connection/);
+  expect(parts).toBeLessThan(10);
+});
+
+it("stops in the middle when it's closed", async () => {
+  const { google } = await set();
+  const access = new Access(google.endpoints, () => google.newToken(), fetch);
+  await access.get();
+  google.fault = () => ({ status: 503 });
+  const storage = driveStorage(google.endpoints, access, { fetch });
+  const before = google.requests.length;
+  const going = storage.write("devices/anna.json", bytes("1"));
+  going.catch(() => {}); // it may end before anyone looks
+  await expect.poll(() => google.requests.length).toBeGreaterThan(before);
+  const start = Date.now();
+  storage.close!();
+  await expect(going).rejects.toThrow("Sync was turned off.");
+  expect(Date.now() - start).toBeLessThan(500);
+});
+
+it("doesn't say that access is gone when Google is only busy", async () => {
+  const { google } = await set();
+  google.fault = () => ({ status: 503 });
+  await expect(new Access(google.endpoints, () => google.newToken(), fetch).get()).rejects.toThrow("Google is too busy right now. FolioDraw will try again soon.");
+});
+
+it("says so if the computer's clock is the reason", async () => {
+  const { google } = await set();
+  const broken = () => Promise.reject(new Error("net::ERR_CERT_DATE_INVALID"));
+  const storage = driveStorage(google.endpoints, new Access(google.endpoints, () => google.newToken(), fetch), { fetch: broken, wait: async () => {} });
+  await expect(storage.devices()).rejects.toThrow(/date and time/);
+});

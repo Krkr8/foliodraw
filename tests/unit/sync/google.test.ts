@@ -1,3 +1,4 @@
+import { request } from "node:http";
 import { describe, expect, it } from "vitest";
 import { Access, signIn } from "../../../src/main/sync/google";
 import { startGoogle } from "./startGoogle";
@@ -16,7 +17,7 @@ describe("signing in", () => {
     expect(await access.get()).toBe(await access.get());
   });
 
-  it("asks Google only for the files FolioDraw makes, and sends no secret", async () => {
+  it("asks Google only for the files FolioDraw makes", async () => {
     const google = await startGoogle();
     let asked = "";
     await signIn(google.endpoints, { fetch, open: (url) => (asked = url) && browser(url) });
@@ -24,6 +25,17 @@ describe("signing in", () => {
     expect(searchParams.get("scope")).toBe("https://www.googleapis.com/auth/drive.file");
     expect(searchParams.get("redirect_uri")).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
     expect([...searchParams.keys()].sort()).toEqual(["access_type", "client_id", "code_challenge", "code_challenge_method", "prompt", "redirect_uri", "response_type", "scope", "state"]);
+  });
+
+  it("doesn't trip over a strange request", async () => {
+    const google = await startGoogle();
+    let status = 0;
+    const open = (url: string) => {
+      const { port } = new URL(new URL(url).searchParams.get("redirect_uri")!);
+      request({ host: "127.0.0.1", port, path: "//" }, (response) => ((status = response.statusCode!), browser(url))).end();
+    };
+    expect(google.tokens.has(await signIn(google.endpoints, { fetch, open }))).toBe(true);
+    expect(status).toBe(400);
   });
 
   it("isn't fooled by another program that calls the address with its own code", async () => {

@@ -47,5 +47,11 @@ export class SettingsStore {
   }
 }
 
+/**
+ * The id this device has in one of its vaults. With the same one in two vaults,
+ * they would overwrite each other's files where they sync.
+ */
+export const deviceIn = (deviceId: string, root: string) => createHash("sha256").update(`${deviceId} ${root}`).digest("hex").slice(0, 32);
+
 /** A device's id as a number from 1 to 2^31, which takes less space in files. */
 export const deviceNumber = (deviceId: string) => (createHash("sha256").update(deviceId).digest().readUInt32BE() >>> 1) + 1;

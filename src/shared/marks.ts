@@ -149,6 +149,23 @@ export function writeMarks({ version, base, groups, counts, seen }: State, { ver
   return marks;
 }
 
+/**
+ * Counts what was changed on a page since `base` once more, for this device.
+ * For changes made under another device's name: that one may have counted as far
+ * with other changes, and then these would look like something everyone knows.
+ */
+export function recount(page: PageFile, base: Pick<PageFile, "elements"> | null, device: number): PageFile {
+  const before = new Map((base?.elements ?? []).map((shape) => [shape.id, shape]));
+  const shapes = new Map(Object.entries(page.marks?.shapes ?? {}));
+  for (const shape of shapesOf(page)) {
+    const was = before.get(shape.id);
+    if (shape.isDeleted || (was && was.version === shape.version && was.versionNonce === shape.versionNonce)) continue;
+    const state = readMarks(shape, shapes.get(shape.id));
+    shapes.set(shape.id, writeMarks({ ...state, counts: plus(state.counts, device) }, shape)!);
+  }
+  return withMarks({ ...page, folio: { ...page.folio, edits: plus(page.folio.edits ?? {}, device) } }, shapes, page.marks?.background);
+}
+
 /** Always in the same order, so the same notes make the same file. */
 export const withMarks = (page: PageFile, shapes: ReadonlyMap<string, ShapeMarks>, background: Stamp | undefined): PageFile => {
   const { marks: _marks, ...rest } = page;

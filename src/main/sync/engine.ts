@@ -8,17 +8,21 @@ import { deviceNumber } from "../settings";
 import { nameKey } from "../vault/names";
 import { renameWithRetry, writeAtomic } from "../vault/atomicWrite";
 import { OWN_FOLDER, UNFINISHED, type Vault } from "../vault/vault";
-import { mergeInfo, readCopy, readDevice, withoutBlindDeletion, type DeviceFile, type DocumentCopy, type Info, type Place as DocumentPlace } from "./copies";
+import { mergeInfo, readCopy, readDevice, withoutBlindDeletion, type DeviceFile, type DocumentCopy, type Info, type Listing, type Place as DocumentPlace } from "./copies";
 import { DocumentFiles, type Place } from "./document";
 import { isSamePlace, parentOf, pathFor, placeOf, separate } from "./places";
 import { noDetails, SyncState, type Details, type Summary } from "./state";
-import { digestOf, each, StorageProblem, type Storage } from "./storage";
+import { digestOf, each, explain, StorageProblem, type Storage } from "./storage";
 
 const DOCUMENTS_AT_ONCE = 4;
 /** After this long, everything is looked at again, in case the system didn't say that something changed. */
 const LOOK_AGAIN_MS = 10 * 60_000;
 /** The files of a deleted document leave the storage after this long. If it comes back later, whoever has it uploads it again. */
 const TRASHED_MS = 90 * 24 * 60 * 60_000;
+/** A file that isn't there after this long doesn't come by itself. */
+const MISSING_MS = 10 * 60_000;
+/** And after this long, its computer most likely broke before it was done. Nobody has to hear of that forever; it's only looked for now and then. */
+const GONE_MS = 24 * 60 * 60_000;
 
 export interface SyncOptions {
   /** Paths in the vault that sync changed. */
@@ -29,6 +33,8 @@ export interface SyncOptions {
   beforeTrash?: (path: string) => Promise<void>;
   trashed?: (path: string) => void;
   onStatus?: (status: SyncStatus) => void;
+  /** Another computer, or this one before its backup was put back, goes on with the same id. Nothing is done any more: it needs a new one. */
+  copied?: () => void;
   now?: () => number;
 }
 
@@ -71,14 +77,6 @@ export async function knownDocuments(storage: Storage): Promise<Set<string>> {
   return new Set([...infos].flatMap(([id, { trashed }]) => (trashed.v ? [] : [id])));
 }
 
-/** For the user, instead of the system's own words. */
-function explain(error: unknown, place: string): string {
-  const { code, message } = error as NodeJS.ErrnoException;
-  if (code === "ENOSPC" || code === "EDQUOT") return `There's no space left for ${place}.`;
-  if (code === "EACCES" || code === "EPERM" || code === "EROFS") return `FolioDraw may not write to ${place}.`;
-  return code ? `Something went wrong with ${place} (${code}).` : message;
-}
-
 /** How soon to look after the storage changed. A device writes several files at once. */
 const STORAGE_QUIET_MS = 1000;
 
@@ -105,6 +103,9 @@ const watched = (storage: Storage, use: () => void): Storage => {
   };
 };
 
+/** The file this device wrote isn't the one that's there, or it doesn't know. */
+class SharedId extends Error {}
+
 /** A document while it's being synced. */
 interface Work {
   id: string;
@@ -114,6 +115,8 @@ interface Work {
   copies: Map<string, DocumentCopy>;
   /** The digests of those copies. They are only noted once it's noted what's in them. */
   digests: Record<string, string>;
+  /** Those devices whose copy is another one than they said. */
+  untold: Set<string>;
 }
 
 class Engine implements Sync {
@@ -183,6 +186,7 @@ class Engine implements Sync {
     this.isStopped = true;
     this.stopWatching();
     clearTimeout(this.timer);
+    this.real.close?.();
     await this.next?.catch(() => {});
     await this.running.catch(() => {});
     this.tell({ state: "off", problem: undefined });
@@ -222,6 +226,12 @@ class Engine implements Sync {
       if (isAll) this.lookedAt = Date.now();
       this.failures = 0;
     } catch (error) {
+      if (error instanceof SharedId) {
+        this.isStopped = true;
+        await this.state.save().catch(() => {}); // so there are notes of another device for the new one, even if there were none
+        this.options.copied?.(); // it waits for this to end
+        return;
+      }
       // Nothing was lost: what's noted says what's still to do.
       for (const path of paths) this.touchedPaths.add(path);
       if (isAll) this.lookedAt = 0;
@@ -236,9 +246,15 @@ class Engine implements Sync {
 class Round {
   private readonly work = new Map<string, Work>();
   private readonly changed: string[] = [];
-  private waiting = 0;
+  /** Keys of what should be in the storage and isn't there. */
+  private readonly missing = new Set<string>();
+  private isAll = false;
   private problem: string | undefined;
   private ignoresCapitals = false;
+  /** Documents that can't be read right now. They are left alone. */
+  private readonly unreadable = new Set<string>();
+  /** What other devices look for in vain, by document. */
+  private readonly wanted = new Map<string, string[]>();
 
   constructor(
     private readonly vault: Vault,
@@ -252,22 +268,35 @@ class Round {
 
   /** Looks at these paths in the vault, or at all of it for null. `again` hears of what couldn't be finished. */
   async run(paths: ReadonlySet<string> | null, again: (path: string) => void): Promise<void> {
+    try {
+      await this.sync(paths, again);
+    } finally {
+      // Also what was done before something went wrong.
+      if (this.changed.length) this.options.changed?.([...new Set(this.changed)]);
+    }
+  }
+
+  private async sync(paths: ReadonlySet<string> | null, again: (path: string) => void): Promise<void> {
     const devices = await this.storage.devices();
-    if (this.state.uploaded && !devices.some(({ id }) => id === this.device)) throw new StorageProblem("What this computer had synced isn't there any more. Turn sync off and on again to start over.");
+    const own = devices.find(({ id }) => id === this.device);
+    if (own && !(await this.state.isOwn(own.version, () => this.storage.read(`devices/${this.device}.json`)))) throw new SharedId();
+    if (this.state.uploaded && !own) throw new StorageProblem("What this computer had synced isn't there any more. Turn sync off and on again to start over.");
     const { documents } = this.state;
+    this.isAll = !paths;
     this.ignoresCapitals = await this.vault.ignoresCapitals();
     this.noteTrashed();
     const isQuiet =
       paths?.size === 0 && !this.state.isNew && devices.every(({ id, version }) => id === this.device || this.state.devices[id]?.version === version) && !Object.values(documents).some(({ isOpen }) => isOpen) && !this.news().length && !this.toDo().length && this.isUploaded();
     if (isQuiet) return this.tell({ state: "done", problem: undefined, waiting: 0 });
 
-    if (!paths || paths.size) await this.lookHere(paths);
+    if (!paths || paths.size) await this.lookHere(paths, again);
     // The counts have to be on disk before anyone else sees them.
     await this.state.save();
     await this.lookThere(devices);
     this.settleNames();
     for (const { id } of this.toDo()) await this.open(id);
-    for (const work of this.work.values()) await this.takeBack(work);
+    for (const id of this.unreadable) this.work.delete(id);
+    for (const work of this.work.values()) await this.alone(work, again, () => this.takeBack(work));
     await this.exchange(again);
     await this.putAway(again);
     const old = await this.clearOld();
@@ -277,12 +306,36 @@ class Round {
       await files.remove();
       summary.isCleared = true;
     }
-    if (!this.waiting && !this.problem) this.state.complete();
+    const waiting = this.noteMissing();
+    if (!waiting && !this.problem) this.state.complete();
     await this.state.save();
-    if (this.changed.length) this.options.changed?.([...new Set(this.changed)]);
     const damaged = Object.keys(this.state.damaged).length;
-    if (this.problem) this.tell({ state: "problem", problem: this.problem, waiting: this.waiting, damaged });
-    else this.tell({ state: "done", waiting: this.waiting, damaged });
+    if (this.problem) this.tell({ state: "problem", problem: this.problem, waiting, damaged });
+    else this.tell({ state: "done", waiting, damaged });
+  }
+
+  private missingFor = (key: string) => this.now() - (this.state.missing[key] ?? this.now());
+  private isGone = (key: string) => this.missingFor(key) > GONE_MS;
+  /** Notes since when each file is missing, and returns how many are still expected. */
+  private noteMissing(): number {
+    const before = Object.keys(this.state.missing).filter((key) => this.missing.has(key) || (!this.isAll && this.isGone(key)));
+    this.state.missing = Object.fromEntries([...before, ...this.missing].sort().map((key) => [key, this.now() - this.missingFor(key)]));
+    return [...this.missing].filter((key) => !this.isGone(key)).length;
+  }
+
+  /** If something about one document doesn't work, the others go on. The next time it's tried again. */
+  private async alone({ summary }: Work, again: (path: string) => void, action: () => Promise<unknown>): Promise<boolean> {
+    try {
+      await action();
+      return true;
+    } catch (error) {
+      if (error instanceof StorageProblem) throw error;
+      summary.isOpen = true;
+      if (summary.at !== null) again(summary.at);
+      // Most likely it was renamed or deleted just now.
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") this.problem = explain(error, "your vault", summary.info.place.v.name);
+      return false;
+    }
   }
 
   private deviceFile(): string {
@@ -297,7 +350,7 @@ class Round {
     if (known) return known;
     const summary = this.state.documents[id]!;
     const details = await this.state.details(id);
-    const work: Work = { id, summary, details: details ?? noDetails(), copies: new Map(), digests: {}, files: null! };
+    const work: Work = { id, summary, details: details ?? noDetails(), copies: new Map(), digests: {}, untold: new Set(), files: null! };
     work.files = new DocumentFiles(this.vault, this.storage, this.state, this.device, id, work.details);
     this.work.set(id, work);
     if (!details && (summary.mine || Object.keys(summary.theirs).length)) await this.recall(work);
@@ -315,7 +368,7 @@ class Round {
   }
 
   /** Finds out what changed in the vault. */
-  private async lookHere(paths: ReadonlySet<string> | null): Promise<void> {
+  private async lookHere(paths: ReadonlySet<string> | null, again: (path: string) => void): Promise<void> {
     const { documents } = this.state;
     let { paths: found, unreadable } = await this.vault.documents();
     const isGone = () => Object.entries(documents).some(([id, { at }]) => at !== null && !found.has(id));
@@ -340,7 +393,11 @@ class Round {
       const work = await this.open(id);
       const isNew = summary.at === null && !known;
       this.notePlace(summary, path);
-      const isChanged = await work.files.scan({ folder: this.vault.locate(path), path });
+      let isChanged = false;
+      if (!(await this.alone(work, again, async () => void (isChanged = await work.files.scan({ folder: this.vault.locate(path), path }))))) {
+        this.unreadable.add(id);
+        continue;
+      }
       const { info } = summary;
       const merged = info.notebook && document.notebook ? mergeInfo(info, { ...info, notebook: document.notebook }).notebook : info.notebook;
       const isOtherNotebook = JSON.stringify(merged) !== JSON.stringify(info.notebook);
@@ -406,7 +463,7 @@ class Round {
   private news() {
     const { documents, devices, damaged } = this.state;
     return Object.entries(devices).flatMap(([device, { documents: theirs }]) =>
-      Object.entries(theirs).flatMap(([id, digest]) => (documents[id]?.theirs[device] === digest || damaged[`documents/${id}/${device}.json`] === digest ? [] : [{ device, id, digest }])),
+      Object.entries(theirs).flatMap(([id, digest]) => (documents[id]?.theirs[device] === digest || damaged[`documents/${id}/${device}.json`] === digest || (!this.isAll && this.isGone(`documents/${id}/${device}.json`)) ? [] : [{ device, id, digest }])),
     );
   }
 
@@ -414,45 +471,46 @@ class Round {
   private async lookThere(devices: { id: string; version: string }[]): Promise<void> {
     const { documents } = this.state;
     const others = devices.filter(({ id }) => id !== this.device);
-    // Notes are gone, and so are perhaps documents that only this device had uploaded.
-    const isSelfNews = this.state.isNew && devices.length > others.length;
-    await each(isSelfNews ? devices : others, 8, async ({ id, version }) => {
-      if (this.state.devices[id]?.version === version && id !== this.device) return;
+    await each(others, 8, async ({ id, version }) => {
+      if (this.state.devices[id]?.version === version) return;
       const bytes = await this.storage.read(`devices/${id}.json`);
       const file = bytes && readDevice(bytes, id);
-      if (!file) return void this.waiting++;
+      if (!file) return void this.missing.add(`devices/${id}.json`);
       this.state.devices[id] = { version, documents: file.documents };
     });
-    const news = this.news();
-    delete this.state.devices[this.device];
-    const copies = new Map<string, Map<string, { copy: DocumentCopy; digest: string }>>();
-    await each(news, 8, async ({ device, id, digest }) => {
+    const copies = new Map<string, Map<string, { copy: DocumentCopy; digest: string; isUntold: boolean }>>();
+    await each(this.news(), 8, async ({ device, id, digest }) => {
       const key = `documents/${id}/${device}.json`;
       const bytes = await this.storage.read(key);
-      if (!bytes || digestOf(bytes) !== digest) return void this.waiting++;
+      const there = bytes ? digestOf(bytes) : "";
+      if (there !== digest) this.missing.add(key);
+      // It can also be newer than the list that names it. What it says is right in any case, though perhaps not the latest.
+      if (!bytes || (there !== digest && documents[id]?.theirs[device] === there)) return;
       const copy = readCopy(bytes, id);
-      if (!copy) return void (this.state.damaged[key] = digest);
+      if (!copy) return void (there === digest && (this.state.damaged[key] = digest));
       delete this.state.damaged[key];
       if (!copies.has(id)) copies.set(id, new Map());
-      copies.get(id)!.set(device, { copy, digest });
+      copies.get(id)!.set(device, { copy, digest: there, isUntold: there !== digest });
     });
     for (const [id, theirs] of [...copies].sort(([p], [q]) => (p < q ? -1 : 1))) {
       const first = [...theirs.values()][0]!.copy;
       const { kind, createdAt, notebook, place, trashed, changes, seen, cleared } = first;
       documents[id] ??= { info: { kind, createdAt, ...(notebook && { notebook }), place, trashed, changes, seen, ...(cleared && { cleared }) }, at: null, theirs: {} };
       const work = await this.open(id);
-      for (const [device, { copy, digest }] of theirs) {
+      for (const [device, { copy, digest, isUntold }] of theirs) {
+        if (isUntold) work.untold.add(device);
         work.copies.set(device, copy);
         if (device !== this.device) work.digests[device] = digest;
+        if (copy.missing) this.wanted.set(id, [...(this.wanted.get(id) ?? []), ...copy.missing]);
       }
     }
     for (const work of this.work.values()) {
-      const { summary, copies, files } = work;
+      const { summary, copies, files, untold } = work;
       const isUnnoted = (this.state.isNew || !summary.mine) && summary.at !== null;
       for (const device of [...copies.keys()].sort()) summary.info = mergeInfo(summary.info, copies.get(device)!);
       // Deleted by the others, and here from before it was synced: perhaps with something they never saw.
       if (isUnnoted && summary.info.trashed.v && !files.isKnownTo(copies.values())) this.countChange(summary);
-      files.add(copies);
+      files.add(copies, untold);
     }
   }
 
@@ -469,7 +527,8 @@ class Round {
     return Object.entries(this.state.documents).flatMap(([id, summary]) => {
       const { info, at, mine, isOpen } = summary;
       const isInPlace = info.trashed.v ? at === null : at !== null && this.isAt(at, info.place.v);
-      return isOpen || !isInPlace || !mine || this.isOld(summary) || this.copyChanged(id, summary) ? [{ id }] : [];
+      const isGone = this.isAll && Object.keys(this.state.missing).some((key) => key.split("/")[1] === id);
+      return isOpen || isGone || !isInPlace || !mine || this.isOld(summary) || this.copyChanged(id, summary) ? [{ id }] : [];
     });
   }
 
@@ -518,7 +577,8 @@ class Round {
 
   /** Takes over and uploads what's in the documents. */
   private async exchange(again: (path: string) => void) {
-    await each(this.work.values(), DOCUMENTS_AT_ONCE, async ({ id, summary, details, files, digests }) => {
+    await each(this.work.values(), DOCUMENTS_AT_ONCE, async (work) => {
+      const { id, summary, details, files, digests } = work;
       files.noteCleared(summary.info.cleared);
       if (summary.info.trashed.v) {
         delete summary.isOpen;
@@ -530,7 +590,7 @@ class Round {
       const path = summary.at;
       const { changes } = summary.info;
       delete details.toRemove;
-      try {
+      await this.alone(work, again, async () => {
         const place: Place = path === null ? { folder: this.stagedFolder(id), path } : { folder: this.vault.locate(path), path };
         if (path === null) {
           // It's put together where nobody sees it. What an earlier try left there still counts.
@@ -538,10 +598,10 @@ class Round {
           await files.scan(place);
         }
         const isUnnoted = (this.state.isNew || !summary.mine) && path !== null && Object.keys(details.theirs).length > 0;
-        const { waiting, changed, hasNews, isChanged } = await files.exchange(place);
+        const { missing, changed, hasNews, isChanged } = await files.exchange(place, this.wanted.get(id));
         if (isChanged || (isUnnoted && hasNews)) this.countChange(summary);
         Object.assign(summary.theirs, digests);
-        this.waiting += waiting;
+        for (const key of missing) this.missing.add(key);
         this.changed.push(...changed);
         const { notebook } = summary.info;
         if (path !== null && notebook) {
@@ -551,47 +611,18 @@ class Round {
             this.changed.push(`${path}/document.json`);
           }
         }
-        if (waiting) summary.isOpen = true;
-        else {
-          delete summary.isOpen;
-          summary.here = changes;
-        }
-      } catch (error) {
-        if (error instanceof StorageProblem) throw error;
-        // Most likely it was renamed or deleted just now. The next time will tell.
-        summary.isOpen = true;
-        if (path !== null) again(path);
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") this.problem = explain(error, "your vault");
-      }
+        if (missing.some((key) => !this.isGone(key))) summary.isOpen = true;
+        else delete summary.isOpen;
+        if (!missing.length) summary.here = changes;
+        summary.missing = missing.filter((key) => this.missingFor(key) > MISSING_MS).sort();
+        if (!summary.missing.length) delete summary.missing;
+      });
     });
   }
 
   /** Puts documents where they belong: new ones, moved ones and deleted ones. */
   private async putAway(again: (path: string) => void) {
-    for (const { summary, files } of this.work.values()) {
-      const { at } = summary;
-      if (at === null || !summary.info.trashed.v) continue;
-      await this.options.beforeTrash?.(at);
-      // Something may have been written in it since the start of this.
-      if (await files.scan({ folder: this.vault.locate(at), path: at })) this.countChange(summary);
-      if (!summary.info.trashed.v) {
-        again(at);
-        continue;
-      }
-      const folder = await this.vault.trash(at);
-      summary.at = null;
-      // Or even in that moment. Then it comes back.
-      if (await files.scan({ folder, path: null })) this.countChange(summary);
-      if (!summary.info.trashed.v) {
-        const { v } = summary.info.place;
-        summary.at = await this.vault.putIn(folder, v.folder, v.name);
-        if (summary.at !== at) this.options.moved?.(at, summary.at);
-        this.changed.push(at, summary.at);
-        continue;
-      }
-      this.options.trashed?.(at);
-      this.changed.push(at);
-    }
+    for (const work of this.work.values()) if (work.summary.at !== null && work.summary.info.trashed.v) await this.alone(work, again, () => this.throwAway(work, work.summary.at!, again));
 
     let left = [...this.work.values()].filter(({ summary, files }) => {
       const { info, at } = summary;
@@ -599,7 +630,11 @@ class Round {
     });
     for (let isStuck = false; left.length; ) {
       const stay: Work[] = [];
-      for (const work of left) if (!(await this.place(work, isStuck))) stay.push(work);
+      for (const work of left) {
+        let isDone = false;
+        const isPossible = await this.alone(work, again, async () => void (isDone = await this.place(work, isStuck)));
+        if (isPossible && !isDone) stay.push(work);
+      }
       // Two that want each other's place: one of them goes somewhere else first.
       if (stay.length === left.length) {
         if (isStuck) break;
@@ -607,6 +642,27 @@ class Round {
       } else isStuck = false;
       left = stay;
     }
+  }
+
+  /** Another device deleted it. */
+  private async throwAway({ summary, files }: Work, at: string, again: (path: string) => void): Promise<void> {
+    await this.options.beforeTrash?.(at);
+    // Something may have been written in it since the start of this.
+    if (await files.scan({ folder: this.vault.locate(at), path: at })) this.countChange(summary);
+    if (!summary.info.trashed.v) return again(at);
+    const folder = await this.vault.trash(at);
+    summary.at = null;
+    // Or even in that moment. Then it comes back.
+    if (await files.scan({ folder, path: null })) this.countChange(summary);
+    if (!summary.info.trashed.v) {
+      const { v } = summary.info.place;
+      summary.at = await this.vault.putIn(folder, v.folder, v.name);
+      if (summary.at !== at) this.options.moved?.(at, summary.at);
+      this.changed.push(at, summary.at);
+      return;
+    }
+    this.options.trashed?.(at);
+    this.changed.push(at);
   }
 
   /** Puts a document in its place, unless something else is there. With `isStuck`, a new one goes next to it, and one that's in the way makes room. */
@@ -660,9 +716,9 @@ class Round {
     return !there || there.ino === own?.ino;
   }
 
-  private copyOf({ info }: Summary, id: string, { mine }: Details): string {
+  private copyOf({ info, missing }: Summary, id: string, mine: Listing): string {
     const sorted = (names: Record<string, string>) => Object.fromEntries(Object.entries(names).sort(([p], [q]) => (p < q ? -1 : 1)));
-    return JSON.stringify({ format: 1, id, ...info, pages: sorted(mine.pages), lists: sorted(mine.lists), assets: sorted(mine.assets) } satisfies DocumentCopy);
+    return JSON.stringify({ format: 1, id, ...info, pages: sorted(mine.pages), lists: sorted(mine.lists), assets: sorted(mine.assets), ...(missing && { missing }) } satisfies DocumentCopy);
   }
 
   /** Whether the details differ from those in the uploaded copy. What's in the document isn't looked at. */
@@ -671,8 +727,8 @@ class Round {
   }
 
   private async uploadCopies() {
-    await each(this.work.values(), 8, async ({ id, summary, details }) => {
-      const text = this.copyOf(summary, id, details);
+    await each(this.work.values(), 8, async ({ id, summary, files }) => {
+      const text = this.copyOf(summary, id, files.uploaded());
       const digest = digestOf(text);
       if (digest !== summary.mine) await this.storage.write(`documents/${id}/${this.device}.json`, new TextEncoder().encode(text));
       summary.mine = digest;
@@ -680,7 +736,8 @@ class Round {
     });
     if (this.isUploaded()) return;
     const text = this.deviceFile();
+    await this.state.send(digestOf(text));
     await this.storage.write(`devices/${this.device}.json`, new TextEncoder().encode(text));
-    this.state.uploaded = digestOf(text);
+    this.state.sent();
   }
 }

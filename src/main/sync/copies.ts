@@ -39,6 +39,8 @@ export interface Listing {
 export interface DocumentCopy extends Info, Listing {
   format: 1;
   id: string;
+  /** Keys of files that this device has been looking for in vain. Whoever has them brings them back. */
+  missing?: string[];
 }
 
 /** `devices/<device>.json` */
@@ -100,7 +102,8 @@ export function readCopy(bytes: Uint8Array, docId: string): DocumentCopy | null 
     (value.cleared === undefined || isCounts(value.cleared)) &&
     isListing(value.pages, isId) &&
     isListing(value.lists, isId) &&
-    isListing(value.assets, isAssetName);
+    isListing(value.assets, isAssetName) &&
+    (value.missing === undefined || (Array.isArray(value.missing) && value.missing.every((key) => typeof key === "string")));
   return isRight ? (value as unknown as DocumentCopy) : null;
 }
 

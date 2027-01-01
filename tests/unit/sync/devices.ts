@@ -22,6 +22,8 @@ export interface Device {
   sync: Sync;
   /** What the window was told. */
   changed: string[];
+  /** Another computer has its id. */
+  isCopied?: true;
 }
 
 export class World {
@@ -38,13 +40,14 @@ export class World {
     return join(this.root, "shared");
   }
 
-  async device(id: string, storage?: Storage, onStatus?: (status: SyncStatus) => void): Promise<Device> {
-    const root = join(this.root, id);
+  /** `at` is its folder, if it isn't called like the device. */
+  async device(id: string, storage?: Storage, onStatus?: (status: SyncStatus) => void, at = id): Promise<Device> {
+    const root = join(this.root, at);
     await mkdir(root, { recursive: true });
     await mkdir(this.shared, { recursive: true });
     const changed: string[] = [];
     const vault = new Vault(root, id);
-    const device = { id, root, vault, changed, sync: createSync(vault, storage ?? folderStorage(this.shared), id, { changed: (paths) => void changed.push(...paths), now: () => Date.now() + (this.ahead[id] ?? 0) * 86_400_000, ...(onStatus && { onStatus }) }) };
+    const device: Device = { id, root, vault, changed, sync: createSync(vault, storage ?? folderStorage(this.shared), id, { changed: (paths) => void changed.push(...paths), copied: () => void (device.isCopied = true), now: () => Date.now() + (this.ahead[id] ?? 0) * 86_400_000, ...(onStatus && { onStatus }) }) };
     this.devices.push(device);
     return device;
   }

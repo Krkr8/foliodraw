@@ -1,7 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { isAbsolute } from "node:path";
-import type { SettingsStore } from "../settings";
+import { deviceIn, type SettingsStore } from "../settings";
 import type { SyncHolder } from "../sync/holder";
 import { Vault } from "./vault";
 import { watchVault } from "./watcher";
@@ -17,6 +17,7 @@ export class VaultHolder {
     private readonly settings: SettingsStore,
     private readonly changed: (paths: string[]) => void,
     private readonly sync?: SyncHolder,
+    private readonly onDevice: (id: string) => void = () => {},
   ) {
     this.find();
   }
@@ -31,6 +32,11 @@ export class VaultHolder {
     const { vault } = this.settings.get();
     if (vault && existsSync(vault)) this.start(vault);
     return !!this.vault;
+  }
+
+  /** What this device is called in the vault. */
+  get device(): string {
+    return this.vault?.deviceId ?? this.settings.get().deviceId;
   }
 
   get root(): string | null {
@@ -83,7 +89,8 @@ export class VaultHolder {
 
   private start(folder: string) {
     this.stopWatching();
-    this.vault = new Vault(folder, this.settings.get().deviceId);
+    this.vault = new Vault(folder, deviceIn(this.settings.get().deviceId, folder));
+    this.onDevice(this.vault.deviceId);
     this.stopWatching = watchVault(this.vault, this.changed, (paths) => this.sync?.touched(paths));
     void this.vault.tidy();
     this.sync?.attach(this.vault);

@@ -16,6 +16,9 @@ Before anything is copied, FolioDraw says how many documents are here and how ma
 - If two computers changed the same thing, such as the color of one shape, one of them wins. The page's history has the other version, with the note “Changed on two computers. This is the version that lost.”
 - If one computer deletes something while another changes it, it stays.
 - Undo only takes back what you did on this computer.
+- One vault on each computer can sync. If you turn it on for another one, it ends for the first.
+- You can put a vault back from a backup, or copy it to another computer. FolioDraw notices that and puts it together with what the others have.
+- If a file doesn't arrive, the settings say that FolioDraw is waiting for it. After ten minutes it asks your other computers for it, and whoever has it sends it again.
 - Each computer needs FolioDraw 0.4 or later.
 
 ## Turning it off

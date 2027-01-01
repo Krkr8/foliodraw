@@ -64,7 +64,7 @@ export class FakeGoogle {
   }
 
   get endpoints(): GoogleEndpoints {
-    return { clientId: "folio.apps.googleusercontent.com", auth: `${this.url}/auth`, token: `${this.url}/token`, api: this.url };
+    return { clientId: "folio.apps.googleusercontent.com", clientSecret: "not really one", auth: `${this.url}/auth`, token: `${this.url}/token`, api: this.url };
   }
   newToken(): string {
     const token = `refresh-${++this.count}`;
@@ -74,6 +74,10 @@ export class FakeGoogle {
   /** Access tokens last an hour. */
   expire() {
     this.access.clear();
+  }
+  /** Searches find everything now. */
+  catchUp() {
+    for (const file of this.files.values()) file.foundFrom = 0;
   }
   named(name: string) {
     return [...this.files.values()].filter((file) => file.name === name && !file.trashed);
@@ -112,6 +116,8 @@ export class FakeGoogle {
     if (path === "/token") {
       const form = new URLSearchParams(body.toString());
       const access = `access-${++this.count}`;
+      // Google wants it from desktop apps too, whatever its documentation says.
+      if (form.get("client_secret") !== this.endpoints.clientSecret) return send(400, { error: "invalid_request", error_description: "client_secret is missing." });
       if (form.get("grant_type") === "refresh_token") {
         if (!this.tokens.has(form.get("refresh_token")!)) return send(400, { error: "invalid_grant" });
       } else {
