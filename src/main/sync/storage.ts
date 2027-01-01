@@ -42,9 +42,12 @@ export class StorageProblem extends Error {
 }
 
 /** For the user, instead of the system's own words. */
-export function explain(error: unknown, place: string): string {
+export function explain(error: unknown, place: string, document?: string): string {
   const { code, message } = error as NodeJS.ErrnoException;
   if (code === "ENOSPC" || code === "EDQUOT") return `There's no space left for ${place}.`;
+  // Windows says any of these when another program uses a file.
+  if (document && (code === "EBUSY" || (process.platform === "win32" && (code === "EACCES" || code === "EPERM")))) return `FolioDraw can't change “${document}” right now. Maybe another program has it open.`;
+  if (document) return explain(error, `“${document}”`);
   if (code === "EACCES" || code === "EPERM" || code === "EROFS") return `FolioDraw may not write to ${place}.`;
   return code ? `Something went wrong with ${place} (${code}).` : message;
 }

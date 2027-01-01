@@ -722,7 +722,7 @@ describe("what goes wrong around it", () => {
     await draw(b, two, { s1: {} });
     await settle(b, a);
     expect(await shapesOn(a, two)).toEqual(["s1"]);
-    expect(b.sync.status).toMatchObject({ state: "problem", problem: "Something went wrong with your vault (EBUSY)." });
+    expect(b.sync.status).toMatchObject({ state: "problem", problem: "FolioDraw can't change “One” right now. Maybe another program has it open." });
     b.vault.trash = trash;
     await b.sync.now();
     expect(await paths(b)).toEqual([two]);

@@ -20,9 +20,11 @@ export function watchVault(vault: Vault, onChange: (paths: string[]) => void, on
     timer = undefined;
     const entries = [...changed];
     changed = new Map();
-    if (!stopped) onAny(entries.map(([path]) => path));
-    const skip = await Promise.all(entries.map(async ([path, moved]) => (await vault.wroteLast(path)) || (!moved && (await isFolder(path)))));
-    const outside = entries.flatMap(([path], i) => (skip[i] ? [] : [path]));
+    const folders = await Promise.all(entries.map(async ([path, moved]) => !moved && (await isFolder(path))));
+    const paths = entries.flatMap(([path], i) => (folders[i] ? [] : [path]));
+    if (paths.length > 0 && !stopped) onAny(paths);
+    const skip = await Promise.all(paths.map((path) => vault.wroteLast(path)));
+    const outside = paths.filter((_path, i) => !skip[i]);
     if (outside.length > 0 && !stopped) onChange(outside);
   };
 
