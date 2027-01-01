@@ -8,6 +8,7 @@ import { inOrder } from "../../shared/orderKeys";
 import { restoreVersion } from "../../shared/restoreVersion";
 import { mergeHeads } from "../../shared/stamped";
 import type { PageChange, PageFile, TreeNode } from "../../shared/types";
+import { penUp } from "../penUp";
 import type { Canvas } from "./canvas";
 import { ImageStore } from "./images";
 import { withFullEnds } from "./strokeEnds";
@@ -259,12 +260,13 @@ export class Session {
   private async combine(page: PageFile): Promise<void> {
     const files = this.canvas ? await this.images.load(this.path, page.elements, this.canvas.files()) : [];
     const remote = withColorNoted({ ...page, elements: read(page.elements) }, this.saved);
+    if (this.canvas) await penUp();
     // Read the canvas only now: it may have changed while the images were loading.
     const { canvas } = this;
     if (canvas) this.page = { ...this.page, elements: keepDeleted(this.page.elements, canvas.elements()), appState: { viewBackgroundColor: canvas.background() } };
     this.note();
     const before = this.page;
-    const { page: merged, lost } = mergePages(before, remote, this.saved);
+    const { page: merged, lost, isReplaced } = mergePages(before, remote, this.saved);
     this.saved = remote;
     this.noted = this.page = merged;
     if (canvas) {
@@ -280,7 +282,8 @@ export class Session {
       this.seen = fingerprint(elements, viewBackgroundColor);
       canvas.show(elements, viewBackgroundColor, false);
     }
-    if (lost.length) await vault.keepVersion(withLost(merged, lost)).catch(() => {}); // a safety net, not worth failing for
+    if (isReplaced && !lost.length) await vault.keepVersion(before).catch(() => {});
+    if (lost.length) await vault.keepVersion(withLost(merged, lost), true).catch(() => {}); // a safety net, not worth failing for
   }
 
   /** Brings an earlier version back. What's here now goes into the history first, so this can be undone there too. */

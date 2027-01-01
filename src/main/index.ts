@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, shell } from "electron";
+import { app, BrowserWindow, ipcMain, Menu, shell } from "electron";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { APP_ORIGIN, registerAppScheme, serveApp } from "./appProtocol";
@@ -7,6 +7,7 @@ import { registerIpc } from "./ipc";
 import { LibraryStore } from "./library";
 import { removeFinished, stopPrinting } from "./pdf";
 import { deviceNumber, SettingsStore } from "./settings";
+import { SyncHolder } from "./sync/holder";
 import { Updater } from "./update/updater";
 import { VaultHolder } from "./vault/holder";
 import { loadWindowState, saveWindowState } from "./windowState";
@@ -68,6 +69,22 @@ function createWindow(device: number, finish: () => Promise<void>, onKeptOpen: (
   void window.loadURL(home);
 }
 
+/** Lets the window save what's in a document. Without an answer, for example because it's closing, it goes on. */
+function askWindow(path: string): Promise<void> {
+  return new Promise((resolve) => {
+    if (!window) return resolve();
+    const done = () => {
+      clearTimeout(timer);
+      ipcMain.off("sync:saved", answer);
+      resolve();
+    };
+    const answer = (_event: unknown, saved: string) => saved === path && done();
+    const timer = setTimeout(done, 5000);
+    ipcMain.on("sync:saved", answer);
+    window.webContents.send("sync:save", path);
+  });
+}
+
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
@@ -86,9 +103,21 @@ if (!app.requestSingleInstanceLock()) {
       () => settings.get().checkForUpdates,
       (status) => window?.webContents.send("update:changed", status),
     );
-    const vaults = new VaultHolder(settings, (paths) => window?.webContents.send("vault:changed", paths));
+    const changed = (paths: string[]) => window?.webContents.send("vault:changed", paths);
+    const sync = new SyncHolder(
+      settings,
+      {
+        changed,
+        moved: (from, to) => void vaults.follow(from, to),
+        beforeTrash: (path) => askWindow(path),
+        trashed: (path) => window?.webContents.send("sync:trashed", path),
+        onView: (view) => window?.webContents.send("sync:changed", view),
+      },
+      process.env.FOLIODRAW_TEST ? { quietMs: 300, everyMs: 2000 } : undefined,
+    );
+    const vaults = new VaultHolder(settings, changed, sync);
     const library = new LibraryStore(join(app.getPath("userData"), "library.json"));
-    registerIpc({ settings, library, updater, vaults });
+    registerIpc({ settings, library, updater, vaults, sync });
     createWindow(
       deviceNumber(settings.get().deviceId),
       () => vaults.idle(),

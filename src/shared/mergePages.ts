@@ -9,6 +9,8 @@ export interface MergedPage {
   page: PageFile;
   /** What the page would show where both sides changed the same thing, if the other side had won. */
   lost: ExcalidrawElement[];
+  /** Something `a` changed since `base` was replaced by someone who knew of it, or perhaps by a device that merged the two before. */
+  isReplaced: boolean;
 }
 
 /** A shape on its way into the merged page. */
@@ -19,6 +21,7 @@ interface Item {
   b?: Shape;
   /** With what the other side had wanted. */
   lost?: Shape;
+  isReplaced?: boolean;
 }
 
 interface Bound {
@@ -54,6 +57,7 @@ function mergeShape(a: Shape, b: Shape, inA: State, inB: State, base: State | nu
   const shape: Shape = { ...a };
   const lost: Shape = { ...a };
   let isLost = false;
+  let isReplaced = false;
   const take = (into: Shape, from: Shape, group: string) => {
     for (const name of [...(groupsA.get(group) ?? []), ...(groupsB.get(group) ?? [])]) {
       if (from[name] === undefined) delete into[name];
@@ -69,6 +73,8 @@ function mergeShape(a: Shape, b: Shape, inA: State, inB: State, base: State | nu
     counts: joinCounts(inA.counts, inB.counts),
     seen: inA.seen || inB.seen ? joinCounts(inA.seen ?? {}, inB.seen ?? {}) : null,
   };
+  // Someone who had seen the other's changes meant to replace them.
+  const isApart = !covers(inA.counts, inB.counts) && !covers(inB.counts, inA.counts);
   for (const group of new Set([...groupsA.keys(), ...groupsB.keys(), ...inA.groups.keys(), ...inB.groups.keys()])) {
     const [stampA, stampB] = [stampOf(inA, group), stampOf(inB, group)];
     const values = (from: Shape, groups: Map<string, string[]>) => canonical((groups.get(group) ?? []).toSorted().map((name) => [name, from[name]]));
@@ -82,12 +88,13 @@ function mergeShape(a: Shape, b: Shape, inA: State, inB: State, base: State | nu
     else [fromB, stamp] = isNewer(stampB, stampA) ? [true, stampB] : [false, stampA];
     state.groups.set(group, stamp);
     if (fromB) take(shape, b, group);
-    const isDisputed = base && group !== "index" && ![stampA, stampB].some((stamp) => isSameStamp(stamp, stampOf(base, group))) && !isSameStamp(stampA, stampB);
+    const isDisputed = base && isApart && group !== "index" && ![stampA, stampB].some((stamp) => isSameStamp(stamp, stampOf(base, group))) && !isSameStamp(stampA, stampB);
+    if (base && !isApart && group !== "index" && fromB && !isSameStamp(stampA, stampOf(base, group)) && values(a, groupsA) !== values(b, groupsB)) isReplaced = true;
     if (isDisputed && values(a, groupsA) !== values(b, groupsB)) isLost = true;
     take(lost, fromB === !!isDisputed ? a : b, group);
   }
   if (whole) Object.assign(shape, { type: whole.type });
-  return { shape, state, a, b, ...(isLost && { lost }) };
+  return { shape, state, a, b, isReplaced, ...(isLost && { lost }) };
 }
 
 /** Finds the pieces of strokes that were cut in another way too, or whose stroke is still there. */
@@ -126,7 +133,7 @@ function boundTo(items: Iterable<Item>): Map<string, Bound[]> {
 /**
  * Puts two devices' versions of one page together. The result is the same in
  * whatever order devices do this, so they all end up with the same page.
- * `base` is the page as both sides last knew it: with it, `lost` holds what
+ * `base` is a page both sides knew, best the last one: with it, `lost` holds what
  * both changed since then, and not only strokes that both cut.
  */
 export function mergePages(a: PageFile, b: PageFile, base?: PageFile | null): MergedPage {
@@ -194,7 +201,7 @@ export function mergePages(a: PageFile, b: PageFile, base?: PageFile | null): Me
   const background = laterStamp(stampA, stampB);
   const page = withMarks({ ...a, folio: mergeHeads(a.folio, b.folio), elements: elements as unknown as ExcalidrawElement[], appState: { viewBackgroundColor: fromB ? colorB : colorA } }, marks, background[0] ? background : undefined);
   const isOld = !fromB && isSame(page.folio, a.folio) && isSame(page.marks, a.marks) && elements.length === a.elements.length && elements.every((shape, i) => shape === (a.elements[i] as unknown));
-  return { page: isOld ? a : page, lost: sorted.flatMap(({ lost }) => (lost ? [lost as unknown as ExcalidrawElement] : [])) };
+  return { page: isOld ? a : page, lost: sorted.flatMap(({ lost }) => (lost ? [lost as unknown as ExcalidrawElement] : [])), isReplaced: sorted.some(({ isReplaced }) => isReplaced) };
 }
 
 /** The page as it would be if the other side had won: `lost` in it instead of what's there now. */

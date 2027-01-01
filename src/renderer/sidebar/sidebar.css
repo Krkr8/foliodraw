@@ -175,3 +175,12 @@
 .rail .rail-end {
   margin-top: auto;
 }
+.rail .sync-sign {
+  margin-top: auto;
+}
+.rail .sync-sign + .rail-end {
+  margin-top: 0;
+}
+.sync-sign[data-state="problem"] {
+  color: var(--ui-danger);
+}

@@ -7,6 +7,8 @@ export type StoredSettings = Settings & {
   vault?: string;
   /** Documents opened last on this device, the newest first. */
   recent?: string[];
+  /** Sync is on for this vault, through this folder. */
+  sync?: { vault: string; folder: string };
   /** Tells this device apart from the user's others when they sync. */
   deviceId: string;
 };

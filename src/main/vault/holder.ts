@@ -2,6 +2,7 @@ import { mkdir } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import type { SettingsStore } from "../settings";
+import type { SyncHolder } from "../sync/holder";
 import { Vault } from "./vault";
 import { watchVault } from "./watcher";
 
@@ -15,6 +16,7 @@ export class VaultHolder {
   constructor(
     private readonly settings: SettingsStore,
     private readonly changed: (paths: string[]) => void,
+    private readonly sync?: SyncHolder,
   ) {
     this.find();
   }
@@ -43,6 +45,7 @@ export class VaultHolder {
   /** Waits until nothing is being written any more. */
   async idle(): Promise<void> {
     await this.vault?.idle();
+    await this.sync?.finish();
   }
 
   async use(folder: string): Promise<void> {
@@ -71,7 +74,8 @@ export class VaultHolder {
     return this.follow(path, await this.current.move(path, folder));
   }
 
-  private follow(from: string, to: string): string {
+  /** Something was renamed or moved: the list of recent documents goes along. */
+  follow(from: string, to: string): string {
     const recent = this.recent().map((path) => (path === from || path.startsWith(`${from}/`) ? to + path.slice(from.length) : path));
     this.settings.set({ recent });
     return to;
@@ -80,7 +84,8 @@ export class VaultHolder {
   private start(folder: string) {
     this.stopWatching();
     this.vault = new Vault(folder, this.settings.get().deviceId);
-    this.stopWatching = watchVault(this.vault, this.changed);
+    this.stopWatching = watchVault(this.vault, this.changed, (paths) => this.sync?.touched(paths));
     void this.vault.tidy();
+    this.sync?.attach(this.vault);
   }
 }

@@ -6,6 +6,7 @@ import { freeMemory } from "./freeMemory";
 import type { LibraryStore } from "./library";
 import { finishPdf, printPdf, takeFinished } from "./pdf";
 import type { SettingsStore, StoredSettings } from "./settings";
+import type { SyncHolder } from "./sync/holder";
 import type { Updater } from "./update/updater";
 import { writeAtomic } from "./vault/atomicWrite";
 import type { VaultHolder } from "./vault/holder";
@@ -21,8 +22,8 @@ function handle<Args extends unknown[]>(channel: string, action: (...args: Args)
   });
 }
 
-export function registerIpc({ settings, library, updater, vaults }: { settings: SettingsStore; library: LibraryStore; updater: Updater; vaults: VaultHolder }) {
-  const visible = ({ deviceId: _id, vault: _vault, recent: _recent, ...rest }: StoredSettings): Settings => rest;
+export function registerIpc({ settings, library, updater, vaults, sync }: { sync: SyncHolder; settings: SettingsStore; library: LibraryStore; updater: Updater; vaults: VaultHolder }) {
+  const visible = ({ deviceId: _id, vault: _vault, recent: _recent, sync: _sync, ...rest }: StoredSettings): Settings => rest;
 
   handle("version", () => app.getVersion());
   ipcMain.handle("memory:free", ({ sender }) => freeMemory(sender));
@@ -107,6 +108,12 @@ export function registerIpc({ settings, library, updater, vaults }: { settings: 
       return (vault[method] as (...args: unknown[]) => unknown).apply(vault, args);
     });
   }
+
+  handle("sync:get", () => sync.view());
+  handle("sync:preview", (folder: string) => sync.preview(folder));
+  handle("sync:use", (folder: string) => sync.use(folder));
+  handle("sync:off", () => sync.off());
+  handle("sync:now", () => sync.now());
 
   handle("update:get", () => updater.get());
   handle("update:check", () => updater.check());
