@@ -4,12 +4,13 @@ import { join } from "node:path";
 import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import { checkHead, parsePage } from "../../shared/checkPage";
 import { mergePages, withLost } from "../../shared/mergePages";
-import { covers, type Counts } from "../../shared/marks";
+import { covers, recount, type Counts } from "../../shared/marks";
 import type { PageFile } from "../../shared/types";
 import { makeFolderIn } from "../vault/atomicWrite";
 import { isId } from "../vault/ids";
 import type { Vault } from "../vault/vault";
-import { isAssetName, type DocumentCopy, type Listing } from "./copies";
+import { isAssetName, NO_LISTING, type DocumentCopy, type Listing } from "./copies";
+import { deviceNumber } from "../settings";
 import type { Details, SyncState } from "./state";
 import { writeQuickly } from "./state";
 import { digestOf, digestOfFile, each, type Storage } from "./storage";
@@ -32,8 +33,8 @@ export interface Place {
 
 /** What happened to a document's files. */
 export interface Outcome {
-  /** What isn't in the storage yet. */
-  waiting: number;
+  /** Keys of what isn't in the storage yet. */
+  missing: string[];
   /** Vault paths that changed, for the window. */
   changed: string[];
   /** It has files the others didn't have. */
@@ -48,6 +49,8 @@ export class DocumentFiles {
   /** Pages here that can't be read. */
   private readonly unreadable = new Set<string>();
   private readonly changedHere = new Set<string>();
+  /** Pages that other devices can't get from where they should be. */
+  private readonly wantedPages = new Set<string>();
 
   constructor(
     private readonly vault: Vault,
@@ -108,18 +111,18 @@ export class DocumentFiles {
     return folio.id === pageId && folio.docId === this.docId;
   }
 
-  /** True if everything here is in one of these copies. */
+  /** True if everything here is in one of these copies, or was synced before. */
   isKnownTo(copies: Iterable<Listing>): boolean {
-    const known = new Set([...copies].flatMap(({ pages, lists }) => [...Object.values(pages), ...Object.values(lists)]));
+    const known = new Set([...(this.state.before(this.docId) ?? []), ...[...copies].flatMap(({ pages, lists }) => [...Object.values(pages), ...Object.values(lists)])]);
     return Object.entries(this.details.files).every(([name, [, , digest]]) => !digest || name.startsWith("assets/") || known.has(digest));
   }
 
   /** Notes what other devices have. Their pages are taken over in `exchange`. */
-  add(copies: ReadonlyMap<string, DocumentCopy>) {
+  add(copies: ReadonlyMap<string, DocumentCopy>, untold: ReadonlySet<string>) {
     for (const [device, { pages, lists, assets, cleared }] of copies) {
       const before = this.details.theirs[device];
       const open = Object.keys(pages).filter((id) => !before || before.pages[id] !== pages[id] || before.open.includes(id));
-      this.details.theirs[device] = { pages, lists, assets, open, ...(cleared && { cleared }) };
+      this.details.theirs[device] = { pages, lists, assets, open, ...(cleared && { cleared }), ...(untold.has(device) && { isUntold: true }) };
     }
   }
 
@@ -159,23 +162,30 @@ export class DocumentFiles {
   }
 
   /** Takes over what's new in the storage, then uploads what's new here. */
-  async exchange(place: Place): Promise<Outcome> {
-    const outcome: Outcome = { waiting: 0, changed: [], hasNews: false, isChanged: false };
+  async exchange(place: Place, wanted: Iterable<string> = []): Promise<Outcome> {
+    const outcome: Outcome = { missing: [], changed: [], hasNews: false, isChanged: false };
     try {
       const missing = await this.takeFiles(place, outcome);
       await this.takePages(place, missing, outcome);
+      await this.bringBack(place, wanted);
       await this.upload(place, outcome);
-      // What this device uploaded before it lost its notes is its own.
-      const own = this.details.theirs[this.device];
-      if (own && !own.open.length) {
-        const here = (names: Record<string, string>, inside: string) => (this.isUpToDate(own) ? Object.fromEntries(Object.entries(names).filter(([name]) => this.details.files[`${inside}/${name}`])) : {});
-        this.details.mine = { pages: { ...own.pages, ...this.details.mine.pages }, lists: { ...here(own.lists, "lists"), ...this.details.mine.lists }, assets: { ...here(own.assets, "assets"), ...this.details.mine.assets } };
+      if (!this.details.theirs[this.device]?.open.length) {
+        this.details.mine = this.uploaded();
         delete this.details.theirs[this.device];
       }
     } finally {
       await this.state.saveDetails(this.docId, this.details);
     }
     return outcome;
+  }
+
+  /** Everything of this device that's in the storage. What it uploaded before it lost its notes is its own too, even if it hasn't been taken over yet. */
+  uploaded(): Listing {
+    const { mine, theirs } = this.details;
+    const own = theirs[this.device];
+    if (!own) return mine;
+    const shared = this.isUpToDate(own) ? own : NO_LISTING;
+    return { pages: { ...own.pages, ...mine.pages }, lists: { ...shared.lists, ...mine.lists }, assets: { ...shared.assets, ...mine.assets } };
   }
 
   /** True if there's enough here to open the document. */
@@ -194,36 +204,77 @@ export class DocumentFiles {
   /** Images, PDFs and lists: they never change, so each is only fetched once. Returns the ids of those that aren't there yet. */
   private async takeFiles({ folder, path }: Place, outcome: Outcome): Promise<Set<string>> {
     const { files } = this.details;
-    const wanted = new Map<string, string>();
-    for (const { lists, assets } of this.copies) {
-      for (const [id, digest] of Object.entries(lists)) wanted.set(`lists/${id}.json`, digest);
-      for (const [name, digest] of Object.entries(assets)) wanted.set(`assets/${name}`, digest);
-    }
+    const wanted = this.known();
     const missing = new Set<string>();
     await each(
       [...wanted].filter(([name]) => !files[name]),
       AT_ONCE,
-      async ([name, digest]) => {
+      async ([name, digests]) => {
         const [inside, own] = name.split("/") as [string, string];
         await makeFolderIn(folder, inside);
         const temp = join(folder, inside, `.${randomUUID()}.tmp`);
         try {
           const key = `${inside}/${this.docId}/${own}`;
-          const isThere = (await this.storage.fetch(key, temp)) && (await digestOfFile(temp)) === digest;
+          const digest = (await this.storage.fetch(key, temp)) ? await digestOfFile(temp) : "";
+          const isThere = digests.has(digest);
           if (isThere && inside === "lists" && !isList(await readFile(temp, "utf8"), own.slice(0, -".json".length), this.docId)) return void (this.state.damaged[key] = digest);
-          if (!isThere) return void missing.add(own.split(".")[0]!);
+          if (!isThere) {
+            outcome.missing.push(key);
+            return void missing.add(own.split(".")[0]!);
+          }
           delete this.state.damaged[key];
           await rename(temp, join(folder, name));
+          files[name] = [0, 0, digest];
         } finally {
           await rm(temp, { force: true });
         }
-        files[name] = [0, 0, digest];
         if (path !== null) outcome.changed.push(`${path}/${name}`);
         await this.step();
       },
     );
-    outcome.waiting += missing.size;
     return missing;
+  }
+
+  /** The lists and assets that are in the storage. Two devices can have put in the same image with other bytes: then it's either. */
+  private known(): Map<string, Set<string>> {
+    const known = new Map<string, Set<string>>();
+    const add = (name: string, digest: string) => known.set(name, (known.get(name) ?? new Set()).add(digest));
+    for (const { lists, assets } of this.copies) {
+      for (const [id, digest] of Object.entries(lists)) add(`lists/${id}.json`, digest);
+      for (const [name, digest] of Object.entries(assets)) add(`assets/${name}`, digest);
+    }
+    return known;
+  }
+
+  /** Another device looks for these files in vain. Uploads those that are here and really aren't there. */
+  private async bringBack({ folder }: Place, keys: Iterable<string>): Promise<void> {
+    const { files, mine, theirs } = this.details;
+    await each(new Set(keys), 2, async (key) => {
+      const [inside, docId, own, device] = key.split("/") as [string, string, string, string?];
+      if (docId !== this.docId) return;
+      if (inside === "pages") {
+        const from = device?.slice(0, -".json".length) ?? "";
+        const pages = from === this.device ? mine.pages : theirs[from]?.pages;
+        if (!pages?.[own]) return;
+        const bytes = await this.storage.read(key);
+        if (bytes && digestOf(bytes) === pages[own]) return;
+        // It goes up again in a moment. That of another device comes from everyone who has the page: perhaps it's gone for good.
+        if (from === this.device) delete mine.pages[own];
+        this.wantedPages.add(own);
+        return;
+      }
+      const name = `${inside}/${own}`;
+      const digest = inside === "lists" || inside === "assets" ? files[name]?.[2] : "";
+      if (!digest) return;
+      const temp = join(folder, inside, `.${randomUUID()}.tmp`);
+      try {
+        const there = (await this.storage.fetch(key, temp)) ? await digestOfFile(temp) : "";
+        if (there !== digest && !this.known().get(name)?.has(there)) await this.storage.write(key, { path: join(folder, name) });
+        mine[inside as "lists" | "assets"][inside === "lists" ? own.slice(0, -".json".length) : own] = digest;
+      } finally {
+        await rm(temp, { force: true });
+      }
+    });
   }
 
   private async takePages(place: Place, missing: ReadonlySet<string>, outcome: Outcome): Promise<void> {
@@ -247,8 +298,9 @@ export class DocumentFiles {
           const bytes = await this.storage.read(key);
           const isOwn = device === this.device;
           if (!bytes || (digestOf(bytes) !== digest && !isOwn)) {
-            if (!isOwn) outcome.waiting++; // it's still on its way, or already newer than the list that says so
-            else {
+            if (!isOwn) {
+              outcome.missing.push(key); // it's still on its way, or already newer than the list that says so
+            } else {
               // Someone took it away, and nobody else could bring it.
               delete (theirs[device] ?? mine).pages[pageId];
               done.push(device);
@@ -290,7 +342,9 @@ export class DocumentFiles {
       // Nothing was changed here since another device's version came in.
       const isClean = !isNews && !this.changedHere.has(name) && mine.pages[pageId] !== files[name]?.[2];
       const base = isClean ? null : await this.state.base(this.docId, pageId);
+      const before = this.state.before(this.docId);
       let page = here?.page ?? null;
+      if (page && before && !before.has(here!.rev)) page = recount(page, base, deviceNumber(this.device));
       const lost: ExcalidrawElement[] = [];
       let isReplaced = false;
       for (const other of theirs) {
@@ -308,6 +362,7 @@ export class DocumentFiles {
       if (isReplaced && !lost.length) await this.vault.keepVersion(here!.page).catch(() => {});
       const digest = await this.write(place, page, here?.rev ?? "");
       if (digest === null) continue; // something was drawn in the meantime
+      if (before) this.state.noteBefore(this.docId, digest);
       // From now on the file looks as if nothing had been changed.
       outcome.isChanged ||= isNews;
       if (lost.length) await this.vault.keepVersion(withLost(page, lost), true).catch(() => {}); // a safety net, not worth failing for
@@ -343,7 +398,7 @@ export class DocumentFiles {
 
   private async upload({ folder }: Place, outcome: Outcome): Promise<void> {
     const { files, mine, theirs } = this.details;
-    const others = Object.values(theirs);
+    const others = Object.values(theirs).filter(({ isUntold }) => !isUntold);
     const entries = Object.entries(files).filter(([, [, , digest]]) => digest);
     // What pages need goes first.
     await each(
@@ -366,7 +421,8 @@ export class DocumentFiles {
       AT_ONCE,
       async ([name, [, , digest]]) => {
         const id = pageIdOf(name);
-        if (mine.pages[id] === digest || others.some(({ pages, open }) => pages[id] === digest && !open.includes(id))) return;
+        if (mine.pages[id] === digest) return;
+        if (!this.wantedPages.has(id) && others.some(({ pages, open }) => pages[id] === digest && !open.includes(id))) return;
         const bytes = await readFile(join(folder, name));
         const page = this.parse(bytes, id);
         if (!page) return; // someone is writing it right now: next time

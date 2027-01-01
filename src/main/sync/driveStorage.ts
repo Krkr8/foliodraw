@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { open, stat } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import { isId } from "../vault/ids";
-import { NO_CONNECTION, type Access, type Fetch, type GoogleEndpoints } from "./google";
+import { connectionProblem, NO_CONNECTION, type Access, type Fetch, type GoogleEndpoints } from "./google";
 import { StorageProblem, type Storage } from "./storage";
 
 const FOLDER = "FolioDraw";
@@ -45,7 +45,15 @@ const newestFirst = (a: Found, b: Found) => (a.modifiedTime !== b.modifiedTime ?
  * A folder "FolioDraw" in the user's Drive. Each file's name is its key. Two
  * files can have the same name there: then the newest counts.
  */
-export function driveStorage(google: GoogleEndpoints, access: Access, { fetch, wait = sleep, silenceMs = SILENCE_MS }: { fetch: Fetch; wait?: (ms: number) => Promise<unknown>; silenceMs?: number }): Storage {
+export function driveStorage(google: GoogleEndpoints, access: Access, { fetch, wait, silenceMs = SILENCE_MS }: { fetch: Fetch; wait?: (ms: number) => Promise<unknown>; silenceMs?: number }): Storage {
+  const closed = new AbortController();
+  const check = () => {
+    if (closed.signal.aborted) throw new StorageProblem("Sync was turned off.");
+  };
+  const pause = async (ms: number) => {
+    await (wait ? wait(ms) : sleep(ms, undefined, { signal: closed.signal }).catch(() => {}));
+    check();
+  };
   /** What this device wrote, by key. A search can take a while to find it. */
   const own = new Map<string, string>();
   let folder: Promise<string> | null = null;
@@ -55,18 +63,20 @@ export function driveStorage(google: GoogleEndpoints, access: Access, { fetch, w
   /** One request, again after a while if Google is busy or the connection breaks. */
   async function call(method: string, url: string, { query, headers, body, accept = [], signal }: Request = {}): Promise<Response> {
     const target = `${url.startsWith("/") ? google.api : ""}${url}${query ? `?${new URLSearchParams(query)}` : ""}`;
-    let problem = NO_CONNECTION;
+    let problem = new StorageProblem(NO_CONNECTION);
     let isRenewed = false;
     for (let tries = 0; tries < TRIES; tries++) {
       const token = await access.get();
+      check();
       let response: Response;
-      let pause = Math.min(MOST_WAIT_MS, 1000 * 2 ** tries) + Math.random() * 1000;
+      let waitMs = Math.min(MOST_WAIT_MS, 1000 * 2 ** tries) + Math.random() * 1000;
       try {
-        response = await fetch(target, { method, headers: { ...headers, Authorization: `Bearer ${token}` }, ...(body !== undefined && { body }), signal: signal ?? AbortSignal.timeout(method === "GET" ? silenceMs : 5 * silenceMs) });
-      } catch {
-        problem = NO_CONNECTION;
+        response = await fetch(target, { method, headers: { ...headers, Authorization: `Bearer ${token}` }, ...(body !== undefined && { body }), signal: AbortSignal.any([closed.signal, signal ?? AbortSignal.timeout(method === "GET" ? silenceMs : 5 * silenceMs)]) });
+      } catch (error) {
+        check();
+        problem = connectionProblem(error);
         if (tries >= 2) break; // most likely the computer is offline, and it's tried again soon
-        await wait(pause);
+        await pause(waitMs);
         continue;
       }
       if (response.ok || accept.includes(response.status)) return response;
@@ -80,11 +90,11 @@ export function driveStorage(google: GoogleEndpoints, access: Access, { fetch, w
       if (reason === "storageQuotaExceeded") throw new StorageProblem("Your Google Drive is full.");
       const isBusy = status === 429 || status >= 500 || (status === 403 && /rateLimitExceeded$/i.test(reason) && reason !== "sharingRateLimitExceeded");
       if (!isBusy) throw new StorageProblem(`Google Drive refused something (${reason}).`);
-      problem = "Google Drive is too busy right now. FolioDraw will try again soon.";
-      pause = Math.max(pause, Number(response.headers.get("Retry-After") ?? 0) * 1000 || 0);
-      if (tries < TRIES - 1) await wait(pause);
+      problem = new StorageProblem("Google Drive is too busy right now. FolioDraw will try again soon.");
+      waitMs = Math.max(waitMs, Number(response.headers.get("Retry-After") ?? 0) * 1000 || 0);
+      if (tries < TRIES - 1) await pause(waitMs);
     }
-    throw new StorageProblem(problem);
+    throw problem;
   }
 
   async function search(q: string): Promise<Found[]> {
@@ -177,8 +187,9 @@ export function driveStorage(google: GoogleEndpoints, access: Access, { fetch, w
         return true;
       } catch (error) {
         if (isTaking || error instanceof StorageProblem) throw error; // the disk's own failures say what they are
+        check();
         if (++failures >= 3) throw new StorageProblem(NO_CONNECTION, { cause: error });
-        await wait(1000 * 2 ** failures);
+        await pause(1000 * 2 ** failures);
       } finally {
         clearTimeout(timer);
       }
@@ -221,21 +232,25 @@ export function driveStorage(google: GoogleEndpoints, access: Access, { fetch, w
         const session = start.headers.get("Location")!;
         let at = 0;
         let failures = 0;
+        let isAsking = false;
         while (failures < TRIES) {
           let response: Response | null = null;
           try {
-            const isAsking = failures > 0;
             const length = Math.min(PART, size - at);
             const part = isAsking ? undefined : content instanceof Uint8Array ? content.subarray(at, at + length) : (await file!.read(Buffer.alloc(length), 0, length, at)).buffer;
             const range = isAsking ? `bytes */${size}` : `bytes ${at}-${at + length - 1}/${size}`;
-            response = await fetch(session, { method: "PUT", headers: { "Content-Range": range }, ...(part && { body: part as BodyInit }), signal: AbortSignal.timeout(10 * silenceMs) });
+            response = await fetch(session, { method: "PUT", headers: { "Content-Range": range }, ...(part && { body: part as BodyInit }), signal: AbortSignal.any([closed.signal, AbortSignal.timeout(10 * silenceMs)]) });
           } catch {
+            check();
             // The connection broke. What arrived is asked for next.
           }
           if (response?.ok) return true;
           if (response?.status === 308) {
-            at = Number(/^bytes=0-(\d+)$/.exec(response.headers.get("Range") ?? "")?.[1] ?? -1) + 1;
-            failures = 0;
+            const arrived = Number(/^bytes=0-(\d+)$/.exec(response.headers.get("Range") ?? "")?.[1] ?? -1) + 1;
+            if (arrived > at) failures = 0;
+            else if (!isAsking) failures++; // or it could go on like this forever
+            at = arrived;
+            isAsking = false;
             continue;
           }
           if (response && response.status < 500 && response.status !== 429) {
@@ -243,7 +258,8 @@ export function driveStorage(google: GoogleEndpoints, access: Access, { fetch, w
             if (reason === "storageQuotaExceeded") throw new StorageProblem("Your Google Drive is full.");
             break; // Google forgot this upload: from the start
           }
-          await wait(Math.min(MOST_WAIT_MS, 1000 * 2 ** failures++) + Math.random() * 1000);
+          isAsking = true;
+          await pause(Math.min(MOST_WAIT_MS, 1000 * 2 ** failures++) + Math.random() * 1000);
         }
         if (failures >= TRIES) break;
       }
@@ -256,6 +272,8 @@ export function driveStorage(google: GoogleEndpoints, access: Access, { fetch, w
   const removeAll = (old: readonly string[]) => Promise.all(old.map((id) => call("DELETE", `${files}/${id}`, { accept: [404] })));
 
   return {
+    close: () => closed.abort(),
+
     async devices() {
       const found = await search(isKind("device"));
       for (const [key, id] of own) {

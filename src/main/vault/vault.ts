@@ -108,7 +108,8 @@ export class Vault {
 
   constructor(
     readonly root: string,
-    private readonly deviceId: string,
+    /** Sync can find out that another computer has the same one. */
+    public deviceId: string,
     private readonly now: () => number = Date.now,
   ) {
     this.history = new History(join(root, OWN_FOLDER, "history"), now);

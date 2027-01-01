@@ -1,10 +1,10 @@
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { Counts } from "../../shared/marks";
 import type { PageFile } from "../../shared/types";
 import { writeAtomic } from "../vault/atomicWrite";
 import { NO_LISTING, type Info, type Listing } from "./copies";
-import { digestOf } from "./storage";
+import { digestOf, each } from "./storage";
 
 /** What this device knows about a document. */
 export interface Summary {
@@ -21,6 +21,8 @@ export interface Summary {
   theirs: Record<string, string>;
   /** Something of it isn't in the storage yet, or couldn't be taken over. */
   isOpen?: boolean;
+  /** Keys of files that should be in the storage, and for too long aren't. */
+  missing?: string[];
   /** Since when it's in the trash, as far as this device knows. */
   trashedAt?: number;
   /** It was there for so long that none of its files that this device uploaded are in the storage any more. */
@@ -34,6 +36,8 @@ interface Theirs extends Listing {
   /** Pages that aren't in here yet. */
   open: string[];
   cleared?: Counts;
+  /** That device hasn't told anyone of this yet. Perhaps it never will. */
+  isUntold?: boolean;
 }
 
 /** The rest of it, only read when it's needed. */
@@ -53,11 +57,19 @@ interface Saved {
   device: string;
   /** Everything there was at the first time is in here, this device's own earlier copies too. */
   isComplete?: true;
+  /** What was synced under another id that the vault had before, by document: the digests of its pages and lists. */
+  before?: Record<string, string[]>;
   /** The digest of this device's file in the storage. */
   uploaded?: string;
+  /** The digest of the one that's being uploaded. If the answer gets lost, it can be there or not. */
+  sending?: string;
+  /** What the storage called the uploaded one. */
+  ownVersion?: string;
   /** What the other devices' files said. */
   devices: Record<string, { version: string; documents: Record<string, string> }>;
   documents: Record<string, Summary>;
+  /** What should be in the storage and isn't, by key, and since when. */
+  missing?: Record<string, number>;
   /** What can't be used, by key, with its digest. */
   damaged: Record<string, string>;
 }
@@ -97,11 +109,36 @@ export class SyncState {
   }
 
   async load(): Promise<void> {
-    await mkdir(join(this.dir, "documents"), { recursive: true });
     const saved: Saved | null = await json(join(this.dir, "state.json"));
-    // A vault that was copied to another computer has the first one's notes.
-    if (saved?.format !== 1 || saved.device !== this.device) return;
-    this.saved = saved;
+    if (saved?.format === 1 && saved.device === this.device) this.saved = saved;
+    else if (saved) await this.startOver(saved);
+    await mkdir(join(this.dir, "documents"), { recursive: true });
+  }
+
+  /** A vault that was copied to another computer, or put back from a backup, has notes of another device. They say what that one uploaded. */
+  private async startOver({ format, before = {} }: Saved): Promise<void> {
+    const dir = join(this.dir, "documents");
+    const names = format === 1 ? await readdir(dir).catch(() => []) : [];
+    await each(names, 16, async (name) => {
+      const details: Details | null = name.endsWith(".json") ? await json(join(dir, name)) : null;
+      if (!details) return;
+      const { mine, theirs } = details;
+      const synced = [...Object.values(theirs).map((copy) => ({ ...copy, pages: Object.fromEntries(Object.entries(copy.pages).filter(([id]) => !copy.open.includes(id))) })), mine];
+      const docId = name.slice(0, -".json".length);
+      before[docId] = [...new Set([...(before[docId] ?? []), ...synced.flatMap(({ pages, lists }) => [...Object.values(pages), ...Object.values(lists)])])];
+    });
+    await rm(dir, { recursive: true, force: true });
+    this.saved.before = before;
+    await this.save(); // from now on these are this device's notes
+  }
+
+  /** What was synced under another id; null if there was none, or if everything has been looked at since. */
+  before(docId: string): ReadonlySet<string> | null {
+    const { before } = this.saved;
+    return before ? new Set(before[docId]) : null;
+  }
+  noteBefore(docId: string, digest: string) {
+    (this.saved.before![docId] ??= []).push(digest);
   }
 
   /** This is the first time, or the notes were gone, and it hasn't been through everything since. */
@@ -110,6 +147,7 @@ export class SyncState {
   }
   complete() {
     this.saved.isComplete = true;
+    delete this.saved.before;
   }
 
   get devices() {
@@ -121,11 +159,37 @@ export class SyncState {
   get damaged() {
     return this.saved.damaged;
   }
+  get missing() {
+    return (this.saved.missing ??= {});
+  }
+  set missing(missing: Record<string, number>) {
+    this.saved.missing = missing;
+  }
   get uploaded() {
     return this.saved.uploaded;
   }
-  set uploaded(digest: string | undefined) {
-    this.saved.uploaded = digest;
+
+  /** Before this device's file goes up. */
+  async send(digest: string): Promise<void> {
+    this.saved.sending = digest;
+    await this.save();
+  }
+  sent() {
+    this.saved.uploaded = this.saved.sending;
+    delete this.saved.sending;
+  }
+
+  /** Whether this device's file in the storage is the one it uploaded. `read` is only asked if it's another one than last time. */
+  async isOwn(version: string, read: () => Promise<Uint8Array | null>): Promise<boolean> {
+    const { uploaded, sending, ownVersion } = this.saved;
+    if (version === ownVersion) return true;
+    const bytes = await read();
+    const digest = bytes ? digestOf(bytes) : undefined;
+    if (!uploaded && !sending) this.saved.uploaded = digest; // from before its notes were lost
+    else if (digest !== uploaded && digest !== sending) return false;
+    if (digest === sending) this.sent();
+    this.saved.ownVersion = version;
+    return true;
   }
 
   async save(): Promise<void> {

@@ -162,7 +162,7 @@ export class Session {
 
   /** Notes for sync what changed since the last time. */
   private note() {
-    this.noted = this.page = updateMarks(this.noted, this.page, device, asShown);
+    this.noted = this.page = updateMarks(this.noted, this.page, device(), asShown);
   }
 
   /** The canvas changed, or only its selection or view did. */

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, Menu, net, shell } from "electron";
+import { app, BrowserWindow, ipcMain, Menu, net, powerMonitor, shell } from "electron";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { APP_ORIGIN, registerAppScheme, serveApp } from "./appProtocol";
@@ -106,6 +106,7 @@ if (!app.requestSingleInstanceLock()) {
       () => settings.get().checkForUpdates,
       (status) => window?.webContents.send("update:changed", status),
     );
+    const onDevice = (id: string) => window?.webContents.send("device:changed", deviceNumber(id));
     const changed = (paths: string[]) => window?.webContents.send("vault:changed", paths);
     const sync = new SyncHolder(
       settings,
@@ -121,15 +122,17 @@ if (!app.requestSingleInstanceLock()) {
         moved: (from, to) => void vaults.follow(from, to),
         beforeTrash: (path) => askWindow(path),
         trashed: (path) => window?.webContents.send("sync:trashed", path),
+        onDevice,
         onView: (view) => window?.webContents.send("sync:changed", view),
       },
       process.env.FOLIODRAW_TEST ? { quietMs: 300, everyMs: 2000 } : undefined,
     );
-    const vaults = new VaultHolder(settings, changed, sync);
+    const vaults = new VaultHolder(settings, changed, sync, onDevice);
+    powerMonitor.on("resume", () => void sync.now());
     const library = new LibraryStore(join(app.getPath("userData"), "library.json"));
     registerIpc({ settings, library, updater, vaults, sync });
     createWindow(
-      deviceNumber(settings.get().deviceId),
+      deviceNumber(vaults.device),
       () => vaults.idle(),
       () => updater.keptOpen(),
     );

@@ -21,9 +21,12 @@ const listen =
 /** Where a file is, so the main process can copy it without holding all of it. Files that aren't on a disk go as they are. */
 const sourceOf = async (file: File) => webUtils.getPathForFile(file) || new Uint8Array(await file.arrayBuffer());
 
+let device = Number(process.argv.find((argument) => argument.startsWith("--device="))?.slice("--device=".length));
+listen<number>("device:changed")((number) => (device = number));
+
 const bridge: FolioBridge = {
   isTest: process.env.FOLIODRAW_TEST === "1",
-  device: Number(process.argv.find((argument) => argument.startsWith("--device="))?.slice("--device=".length)),
+  device: () => device,
   version: ask("version"),
   onBeforeClose: (save, finish) =>
     listen<void>("window:before-close")(async () => {

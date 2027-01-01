@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile, rename, rm } from "node:fs/promises";
+import { cp, mkdir, readdir, readFile, rename, rm } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { expect, it } from "vitest";
 import { folderStorage } from "../../../src/main/sync/folderStorage";
@@ -46,11 +46,32 @@ async function run(seed: number, world: World, google?: FakeGoogle) {
     google.expire();
   }
 
-  const drawn = new Set<string>();
+  /** Shapes, and where they were drawn. */
+  const drawn = new Map<string, string>();
   /** Shapes that someone deleted who could see them, by themselves or with everything around them. */
   const deleted = new Set<string>();
   const log: string[] = [];
   let count = 0;
+
+  /** As the app does it when another computer, or a later state of this one, has the same id. */
+  const renew = async () => {
+    let isAny = false;
+    for (const [at, { isCopied, id, root }] of devices.entries()) {
+      if (!isCopied) continue;
+      isAny = true;
+      const own = `${id.split("-")[0]}-${++count}`;
+      world.ahead[own] = world.ahead[id] ?? 0;
+      left[own] = left[id]!;
+      devices[at] = await world.device(own, storage(own), undefined, basename(root));
+      log.push(`${id} is ${own} now`);
+    }
+    return isAny;
+  };
+  const again = async (at: number) => {
+    const { id, root } = devices[at]!;
+    return (devices[at] = await world.device(id, storage(id), undefined, basename(root)));
+  };
+  const backups: (string | undefined)[] = [];
 
   const steps = 25 + below(50);
   for (let i = 0; i < steps; i++) {
@@ -59,7 +80,7 @@ async function run(seed: number, world: World, google?: FakeGoogle) {
     const device = devices[at]!;
     const { vault } = device;
     const all = await paths(device);
-    const what = below(all.length ? 28 : 2);
+    const what = below(all.length ? 31 : 2);
     const path = all.length ? of(all) : "";
     const say = (text: string) => void log.push(`${device.id}: ${text}`);
     const shapesIn = async (path: string) => {
@@ -82,7 +103,7 @@ async function run(seed: number, world: World, google?: FakeGoogle) {
       const page = of(pages).id;
       const shown = visible((await vault.readPage(path, page)).page);
       const id = `s${++count}`;
-      drawn.add(id);
+      drawn.set(id, device.root);
       const isImage = next() < 0.2 && !process.env.NOIMG;
       if (isImage) await vault.addAsset(path, id, "image/png", new TextEncoder().encode(id));
       await draw(device, path, { [id]: isImage ? { type: "image", fileId: id } : {}, ...(shown.length && next() < 0.5 && { [of(shown)]: { strokeColor: of(["red", "blue"]), x: below(100) } }) }, page);
@@ -132,12 +153,31 @@ async function run(seed: number, world: World, google?: FakeGoogle) {
       await rename(join(trash, from), join(device.root, back));
       say(`back ${back}`);
     } else if (what === 22) {
-      devices[at] = await world.device(device.id, storage(device.id));
+      await again(at);
       say("restart");
     } else if (what === 27) {
       // Long enough for whatever is in the trash to leave the storage.
       world.ahead[device.id] = (world.ahead[device.id] ?? 0) + (process.env.NODAYS ? 0 : 100);
       say("100 days");
+    } else if (what === 28 || (what === 29 && !backups[at])) {
+      await vault.idle();
+      backups[at] = join(world.root, `backup-${i}`);
+      await cp(device.root, backups[at]!, { recursive: true });
+      say("backup");
+    } else if (what >= 29) {
+      if (!backups[at]) continue;
+      // What was never sent is lost with the disk, and that's nobody's fault.
+      left[device.id] = Infinity;
+      for (let tries = 0; tries < 5 && device.sync.status.state !== "done" && !device.isCopied; tries++) await device.sync.now();
+      await device.sync.now();
+      if (device.isCopied || device.sync.status.state !== "done") continue;
+      await device.sync.stop();
+      await vault.idle();
+      await rm(device.root, { recursive: true });
+      await cp(backups[at]!, device.root, { recursive: true });
+      google?.catchUp(); // that takes longer than Google needs
+      await again(at);
+      say("the backup is put back");
     } else if (what >= 24) {
       // While it syncs, something else happens.
       left[device.id] = next() < 0.3 ? below(20) : Infinity;
@@ -147,7 +187,7 @@ async function run(seed: number, world: World, google?: FakeGoogle) {
       for (let turns = below(30); turns > 0; turns--) await new Promise(setImmediate);
       const id = `s${++count}`;
       const other = below(4);
-      if (other <= 1) await draw(device, path, { [id]: {} }, page).then(() => void drawn.add(id), () => {}); // it may have been moved
+      if (other <= 1) await draw(device, path, { [id]: {} }, page).then(() => void drawn.set(id, device.root), () => {}); // it may have been moved
       else if (other === 2) await vault.rename(path, of(NAMES)).catch(() => {});
       else {
         const { id } = (await vault.open(path)).document;
@@ -159,21 +199,39 @@ async function run(seed: number, world: World, google?: FakeGoogle) {
       await going;
       say(`sync, stops after ${left[device.id]}, and ${["draw", "draw", "rename", "trash"][other]} ${path} ${id}`);
     } else if (next() < 0.6) {
+      await device.sync.stop();
       await rm(join(device.root, ".foliodraw", "sync"), { recursive: true, force: true });
-      devices[at] = await world.device(device.id, storage(device.id));
+      await again(at);
       say("notes lost");
     }
+    await renew();
   }
 
   try {
+    // Sometimes a computer breaks while it uploads something, and never comes back.
+    let broken: Device | undefined;
+    if (moods.next() < 0.3) {
+      broken = devices.splice(moods.below(3), 1)[0]!;
+      left[broken.id] = moods.below(25);
+      await broken.sync.now();
+      await broken.sync.stop();
+      log.push(`${broken.id} broke`);
+    }
     for (const { id } of devices) left[id] = Infinity;
     if (google) {
       google.fault = () => undefined;
       google.lag = 0;
       await settle(...devices);
     }
+    do await settle(...devices);
+    while (await renew());
     await settle(...devices);
-    await settle(...devices);
+    if (broken) {
+      for (const days of [1 / 24, 2]) {
+        for (const { id } of devices) world.ahead[id] = (world.ahead[id] ?? 0) + days;
+        await settle(...devices);
+      }
+    }
     for (const { sync } of devices) expect(sync.status).toEqual({ state: "done", waiting: 0, damaged: 0 });
     const versions = () => google?.versions() ?? writtenAt(world.shared);
     const written = await versions();
@@ -193,7 +251,7 @@ async function run(seed: number, world: World, google?: FakeGoogle) {
       }
     }
     const there = new Set(Object.values(first as Record<string, { pages: Parameters<typeof visible>[0][] }>).flatMap(({ pages }) => pages.flatMap(visible)));
-    expect([...drawn].filter((id) => !there.has(id) && !deleted.has(id)), "nothing lost").toEqual([]);
+    expect([...drawn].filter(([id, root]) => root !== broken?.root && !there.has(id) && !deleted.has(id)).map(([id]) => id), "nothing lost").toEqual([]);
   } catch (error) {
     if (process.env.LOG) console.log(await Promise.all(devices.map(async (device) => [device.id, device.sync.status, await paths(device)])));
     throw new Error(`${(error as Error).message}\n${log.join("\n")}`, { cause: error });

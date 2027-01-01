@@ -30,6 +30,8 @@ export interface Storage {
   remove(key: string): Promise<void>;
   /** Says when something may have changed. Returns how to stop that. */
   watch?(changed: () => void): () => void;
+  /** Breaks off whatever is going on. Nothing is asked of it after that. */
+  close?(): void;
 }
 
 /** The storage can't be used right now. The message is for the user. */
@@ -37,6 +39,14 @@ export class StorageProblem extends Error {
   override name = "StorageProblem";
   /** It goes on once the user has signed in again. */
   needsSignIn = false;
+}
+
+/** For the user, instead of the system's own words. */
+export function explain(error: unknown, place: string): string {
+  const { code, message } = error as NodeJS.ErrnoException;
+  if (code === "ENOSPC" || code === "EDQUOT") return `There's no space left for ${place}.`;
+  if (code === "EACCES" || code === "EPERM" || code === "EROFS") return `FolioDraw may not write to ${place}.`;
+  return code ? `Something went wrong with ${place} (${code}).` : message;
 }
 
 /** The same as a page's `rev`. */

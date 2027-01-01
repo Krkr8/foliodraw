@@ -1,10 +1,11 @@
-import { mkdir, readdir, readFile, rename, rm, utimes, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, readdir, readFile, rename, rm, utimes, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { folderStorage } from "../../../src/main/sync/folderStorage";
 import type { Storage } from "../../../src/main/sync/storage";
 import type { PageFile } from "../../../src/shared/types";
 import { contents, draw, firstPage, paths, seen, settle, shapesOn, World, writtenAt, type Device } from "./devices";
+import { visible } from "../merging";
 
 let world: World;
 let a: Device;
@@ -577,6 +578,9 @@ describe("what can go wrong", () => {
     expect(b.sync.status.damaged).toBe(1);
     expect((await b.vault.open(path)).pages).toHaveLength(2);
     expect(await readFile(join(b.root, path, "pages", `${page}.json`), "utf8")).toBe(good);
+    // It forgets what it uploaded, or it would take the damaged one for another computer's.
+    await rm(join(a.root, ".foliodraw", "sync"), { recursive: true });
+    a = await world.device("anna");
     await draw(a, path, { s: {} }, page);
     await settle(a, b);
     expect(b.sync.status.damaged).toBe(0);
@@ -697,4 +701,345 @@ it("doesn't say that all is up to date before it has looked", async () => {
   expect(a.sync.status.state).toBe("syncing");
   await expect.poll(() => a.sync.status.state).toBe("done");
   expect(told).toEqual(["syncing", "done"]);
+});
+
+describe("what goes wrong around it", () => {
+  it("isn't a reason for the other documents to wait", async () => {
+    const [one, two] = [await a.vault.createDocument("", "One"), await a.vault.createDocument("", "Two")];
+    await settle(a, b);
+    await a.vault.trash(one);
+    await a.sync.now();
+    const trash = b.vault.trash.bind(b.vault);
+    b.vault.trash = () => Promise.reject(Object.assign(new Error("EBUSY: resource busy"), { code: "EBUSY" }));
+    await draw(b, two, { s1: {} });
+    await settle(b, a);
+    expect(await shapesOn(a, two)).toEqual(["s1"]);
+    expect(b.sync.status).toMatchObject({ state: "problem", problem: "Something went wrong with your vault (EBUSY)." });
+    b.vault.trash = trash;
+    await b.sync.now();
+    expect(await paths(b)).toEqual([two]);
+    expect(b.sync.status.state).toBe("done");
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("may be one that can't be read", async () => {
+    const [one, two] = [await a.vault.createDocument("", "One"), await a.vault.createDocument("", "Two")];
+    await settle(a, b);
+    await chmod(join(a.root, one, "pages"), 0o000);
+    await draw(a, two, { s1: {} });
+    await settle(a, b);
+    expect(a.sync.status.state).toBe("problem");
+    await chmod(join(a.root, one, "pages"), 0o755);
+    expect(await shapesOn(b, two)).toEqual(["s1"]);
+    await settle(a, b);
+    expect(a.sync.status.state).toBe("done");
+    expect(await paths(b)).toEqual([one, two]);
+  });
+
+  it("doesn't keep the window from hearing what came in before", async () => {
+    let isBroken = false;
+    const real = folderStorage(world.shared);
+    const c = await world.device("carl", { ...real, write: (key, content) => (isBroken ? Promise.reject(new Error("gone")) : real.write(key, content)) });
+    const path = await a.vault.createDocument("", "Notes");
+    await settle(a, c);
+    await draw(a, path, { s1: {} });
+    await a.sync.now();
+    c.changed.length = 0;
+    isBroken = true;
+    await c.sync.now();
+    expect(await shapesOn(c, path)).toEqual(["s1"]);
+    expect(c.changed).toContainEqual(expect.stringContaining("/pages/"));
+  });
+
+  it("can be a storage that doesn't answer, and it still stops at once", async () => {
+    let close = (_error: Error) => {};
+    const closed = new Promise<never>((_done, fail) => (close = fail));
+    closed.catch(() => {});
+    const c = await world.device("carl", { ...folderStorage(world.shared), write: () => closed, close: () => close(new Error("closed")) });
+    await c.vault.createDocument("", "Notes");
+    const going = c.sync.now();
+    await expect.poll(() => c.sync.status.state).toBe("syncing");
+    await c.sync.stop();
+    await going;
+    expect(c.sync.status.state).toBe("off");
+  });
+});
+
+describe("files that went missing in the storage", () => {
+  const DAY = 1;
+  const image = { i1: { type: "image", fileId: "img" } };
+
+  it("are brought back by whoever has them, if they don't come by themselves", async () => {
+    const path = await a.vault.createDocument("", "Notes");
+    await a.vault.addAsset(path, "img", "image/png", new Uint8Array([1, 2, 3]));
+    await draw(a, path, image);
+    await settle(a, b);
+    const gone = Object.keys(await contents(world.shared)).filter((name) => /^(assets|pages)\//.test(name));
+    expect(gone).toHaveLength(2);
+    for (const name of gone) await rm(join(world.shared, name));
+    const c = await world.device("carl");
+    await settle(a, b, c);
+    expect(c.sync.status.waiting).toBeGreaterThan(0);
+    expect(await paths(c)).toEqual([]);
+    world.ahead.carl = DAY;
+    await settle(c, a, b, c);
+    expect(await shapesOn(c, path)).toEqual(["i1"]);
+    expect(c.sync.status).toEqual({ state: "done", waiting: 0, damaged: 0 });
+    // And then it's quiet again.
+    const before = await writtenAt(world.shared);
+    await settle(a, b, c);
+    expect(await writtenAt(world.shared)).toEqual(before);
+  });
+
+  it("aren't missed if two devices put in the same image with other bytes", async () => {
+    const path = await a.vault.createDocument("", "Notes");
+    await settle(a, b);
+    for (const [device, bytes, id] of [[a, [1, 2, 3], "i1"], [b, [1, 2, 3, 4], "i2"]] as const) {
+      await device.vault.addAsset(path, "img", "image/png", new Uint8Array(bytes));
+      await draw(device, path, { [id]: { type: "image", fileId: "img" } });
+    }
+    await settle(a, b);
+    const c = await world.device("carl");
+    await settle(a, b, c);
+    expect(c.sync.status.waiting).toBe(0);
+    expect(await shapesOn(c, path)).toEqual(["i1", "i2"]);
+  });
+});
+
+/** A computer whose disk breaks before it writes a file like this. */
+async function dying(before: string) {
+  const real = folderStorage(world.shared);
+  const last = { isNear: false };
+  const device = await world.device("carl", {
+    ...real,
+    write: async (key, content) => {
+      if (last.isNear && key.startsWith(before)) throw new Error("the disk broke");
+      await real.write(key, content);
+    },
+  });
+  return { device, last };
+}
+
+describe("a computer that broke while it uploaded something", () => {
+  let path: string;
+  const start = async (before: string) => {
+    const { device: c, last } = await dying(before);
+    path = await c.vault.createDocument("", "Notes");
+    await draw(c, path, { s1: {} });
+    await settle(c, a);
+    await draw(c, path, { s2: {} });
+    last.isNear = true;
+    await c.sync.now();
+    expect(c.sync.status.state).toBe("problem");
+  };
+  const quietAfterwards = async (...devices: Device[]) => {
+    for (const { id } of devices) world.ahead[id] = (world.ahead[id] ?? 0) + 2;
+    await settle(...devices);
+    for (const { sync } of devices) expect(sync.status).toEqual({ state: "done", waiting: 0, damaged: 0 });
+    const before = await writtenAt(world.shared);
+    await settle(...devices);
+    expect(await writtenAt(world.shared)).toEqual(before);
+  };
+
+  it("has told the others what's there, even without its last word", async () => {
+    await start("devices/");
+    await settle(a);
+    expect(await shapesOn(a, path)).toEqual(["s1"]); // it has no reason to look again
+    await settle(b, a);
+    expect(await shapesOn(b, path)).toEqual(["s1", "s2"]);
+    expect(await shapesOn(a, path)).toEqual(["s1", "s2"]);
+    await quietAfterwards(a, b);
+  });
+
+  it("isn't needed for what others have too", async () => {
+    await start("documents/");
+    await settle(a, b);
+    expect(await shapesOn(a, path)).toEqual(["s1"]);
+    expect(await paths(b)).toEqual([]);
+    expect(b.sync.status.waiting).toBe(1); // perhaps the rest is still on its way
+    world.ahead.bert = 1 / 24;
+    await settle(b, a, b);
+    expect(await shapesOn(b, path)).toEqual(["s1"]);
+    await quietAfterwards(a, b);
+  });
+
+  it("is heard again if it only took long", async () => {
+    await start("documents/");
+    await settle(a, b);
+    await quietAfterwards(a, b);
+    await world.devices.find(({ id }) => id === "carl")!.sync.stop();
+    const c = await world.device("carl");
+    await settle(c, a, b);
+    expect(await shapesOn(a, path)).toEqual(["s1", "s2"]);
+    expect(await shapesOn(b, path)).toEqual(["s1", "s2"]);
+  });
+});
+
+it("takes over a file that comes days later", async () => {
+  const path = await a.vault.createDocument("", "Notes");
+  await settle(a, b);
+  await draw(a, path, { s1: {} });
+  const old = await contents(world.shared);
+  await a.sync.now();
+  const [name] = Object.keys(old).filter((name) => name.startsWith("pages/"));
+  const page = await readFile(join(world.shared, name!));
+  await writeFile(join(world.shared, name!), old[name!]!); // the folder for syncing hasn't got it yet
+  await settle(b);
+  expect(b.sync.status.waiting).toBe(1);
+  world.ahead.bert = 2;
+  await settle(b);
+  expect(b.sync.status.waiting).toBe(0);
+  await writeFile(join(world.shared, name!), page);
+  await settle(b);
+  expect(await shapesOn(b, path)).toEqual(["s1"]);
+});
+
+describe("a device that isn't the only one with its id", () => {
+  it("isn't meant if it lost its notes and was cut off before its first word", async () => {
+    const { device: c } = await dying("devices/");
+    const path = await c.vault.createDocument("", "Notes");
+    await settle(c, a);
+    await c.sync.stop();
+    await rm(join(c.root, ".foliodraw", "sync"), { recursive: true });
+    const { device: again, last } = await dying("devices/");
+    await draw(again, path, { s1: {} });
+    last.isNear = true;
+    await again.sync.now();
+    expect(again.sync.status.state).toBe("problem");
+    last.isNear = false;
+    await settle(again, a);
+    expect(again.isCopied).toBeUndefined();
+    expect(await shapesOn(a, path)).toEqual(["s1"]);
+  });
+
+  it("stops before it writes anything", async () => {
+    const path = await a.vault.createDocument("", "Notes");
+    await settle(a);
+    await a.vault.idle();
+    await cp(a.root, join(world.root, "copy"), { recursive: true });
+    const copy = await world.device("anna", undefined, undefined, "copy");
+    await draw(copy, path, { s1: {} });
+    await settle(copy);
+    await draw(a, path, { s2: {} });
+    const before = await contents(world.shared);
+    await settle(a);
+    expect(a.isCopied).toBe(true);
+    expect(await contents(world.shared)).toEqual(before);
+    expect(copy.isCopied).toBeUndefined();
+  });
+
+  it("isn't meant if only the answer to its own upload got lost", async () => {
+    let isLost = false;
+    const real = folderStorage(world.shared);
+    const c = await world.device("carl", {
+      ...real,
+      write: async (key, content) => {
+        await real.write(key, content);
+        if (isLost && key.startsWith("devices/")) throw new Error("the answer got lost");
+      },
+    });
+    const path = await c.vault.createDocument("", "Notes");
+    await settle(c);
+    await draw(c, path, { s1: {} });
+    isLost = true;
+    await c.sync.now();
+    expect(c.sync.status.state).toBe("problem");
+    isLost = false;
+    await settle(c, a);
+    expect(c.isCopied).toBeUndefined();
+    expect(await shapesOn(a, path)).toEqual(["s1"]);
+  });
+});
+
+describe("a computer that was put back from its backup", () => {
+  let path: string;
+  let page: string;
+  let c: Device;
+  /** With a page that it changed once before the backup, and once after it. */
+  beforeEach(async () => {
+    c = await world.device("carl");
+    path = await c.vault.createDocument("", "Notes", "notebook");
+    const [first] = (await c.vault.open(path)).pages;
+    page = (await c.vault.addPage(path, first!.id))[0]!.head.id;
+    await draw(c, path, { s1: {} }, page);
+    await settle(c, a);
+    await c.vault.idle();
+    await cp(c.root, join(world.root, "backup"), { recursive: true });
+    await draw(c, path, { s1: { strokeColor: "red" }, s2: {} }, page);
+    await settle(c, a);
+  });
+  const putBack = () => world.device("carl", undefined, undefined, "backup");
+  const goOn = async (c: Device) => {
+    await settle(c);
+    expect(c.isCopied).toBe(true);
+    const again = await world.device("carl-2", undefined, undefined, "backup");
+    await settle(again, a, again);
+    for (const { sync } of [a, again]) expect(sync.status).toEqual({ state: "done", waiting: 0, damaged: 0 });
+    expect(await seen(again)).toEqual(await seen(a));
+    return again;
+  };
+  const shapes = async ({ vault }: Device) => visible((await vault.readPage(path, page)).page);
+
+  it("keeps what was drawn on it before it noticed, also on a page that's deleted by now", async () => {
+    await a.vault.changePage(path, page, { deleted: true });
+    await settle(a);
+    const back = await putBack();
+    await draw(back, path, { s3: {} }, page);
+    await goOn(back);
+    expect((await a.vault.open(path)).pages.map(({ id }) => id)).toContain(page);
+    expect(await shapes(a)).toContain("s3");
+  });
+
+  it("keeps a shape that was changed on it, also if that's deleted by now", async () => {
+    await draw(a, path, { s1: { isDeleted: true } }, page);
+    await settle(a);
+    const back = await putBack();
+    await draw(back, path, { s1: { strokeColor: "blue" } }, page);
+    await goOn(back);
+    expect(await shapes(a)).toEqual(["s1", "s2"]);
+  });
+
+  it("doesn't bring back what the others deleted", async () => {
+    await draw(a, path, { s1: { isDeleted: true } }, page);
+    await settle(a);
+    const again = await goOn(await putBack());
+    expect(await shapes(again)).toEqual(["s2"]);
+  });
+
+  it("doesn't bring back pages that the others deleted", async () => {
+    await a.vault.changePage(path, page, { deleted: true });
+    await settle(a);
+    const again = await goOn(await putBack());
+    expect((await again.vault.open(path)).pages).toHaveLength(1);
+  });
+
+  it("doesn't bring back documents that the others deleted", async () => {
+    await a.vault.trash(path);
+    await settle(a);
+    const again = await goOn(await putBack());
+    expect(await paths(again)).toEqual([]);
+  });
+
+  it("brings back a deleted document if something was drawn in it", async () => {
+    await a.vault.trash(path);
+    await settle(a);
+    const back = await putBack();
+    await draw(back, path, { s3: {} }, page);
+    await goOn(back);
+    expect(await shapes(a)).toContain("s3");
+  });
+});
+
+it("doesn't claim what another computer uploaded if the vault was copied from there", async () => {
+  const path = await a.vault.createDocument("", "Notes", "notebook");
+  await draw(a, path, { s0: {} });
+  await settle(a);
+  await a.vault.idle();
+  await cp(a.root, join(world.root, "carl"), { recursive: true });
+  const c = await world.device("carl");
+  await settle(a, c);
+  await draw(a, path, { s1: {} });
+  await settle(a, c);
+  const d = await world.device("dora");
+  await settle(a, c, d);
+  expect(d.sync.status.waiting).toBe(0);
 });

@@ -48,8 +48,8 @@ export interface FinishedPdf {
 export interface FolioBridge {
   /** True only in the end-to-end tests. */
   isTest: boolean;
-  /** Stands for this device in the notes about who changed what. */
-  device: number;
+  /** Stands for this device in the notes about who changed what. Each vault has its own. */
+  device(): number;
   version(): Promise<string>;
   /**
    * `save` runs before the window closes. If it fails or takes long, the user is

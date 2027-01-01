@@ -8,6 +8,8 @@ export type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 export interface GoogleEndpoints {
   /** Says which app is asking. It isn't a secret. */
   clientId: string;
+  /** Google wants it, although it knows that a desktop app can't keep one. */
+  clientSecret?: string;
   auth: string;
   token: string;
   api: string;
@@ -29,6 +31,12 @@ const REQUEST_MS = 30_000;
 const EARLY_MS = 60_000;
 
 export const NO_CONNECTION = "There's no connection to Google Drive right now.";
+
+/** What a request that got no answer means. */
+export function connectionProblem(error: unknown): StorageProblem {
+  const isClock = /CERT_(DATE|HAS_EXPIRED|NOT_YET)/.test(`${error} ${(error as Error).cause}`);
+  return new StorageProblem(isClock ? "A safe connection to Google isn't possible. Check this computer's date and time." : NO_CONNECTION, { cause: error });
+}
 
 const page = (title: string, text: string) =>
   `<!doctype html><html lang="en"><meta charset="utf-8"><title>FolioDraw</title><style>body{font:18px/1.5 system-ui,sans-serif;margin:20vh auto;max-width:28em;padding:0 1em;text-align:center;color-scheme:light dark}</style><h1>${title}</h1><p>${text}</p></html>`;
@@ -54,7 +62,8 @@ export async function signIn(google: GoogleEndpoints, { fetch, open, signal }: {
       if (signal?.aborted) return cancel();
       timer = setTimeout(() => fail(new Error("Signing in took too long. Try again.")), ANSWER_MS);
       server.on("request", (request, response) => {
-        const { pathname, searchParams } = new URL(request.url!, redirect);
+        const isUrl = URL.canParse(request.url!, redirect);
+        const { pathname, searchParams } = new URL(isUrl ? request.url! : "/", redirect);
         const answer = (status: number, title: string, text: string) => response.writeHead(status, { "Content-Type": "text/html; charset=utf-8", Connection: "close" }).end(page(title, text));
         // Other programs on this computer can call this address too.
         if (pathname !== "/" || searchParams.get("state") !== state) return void answer(400, "That didn't work", "This page isn't from the sign-in FolioDraw is waiting for.");
@@ -90,9 +99,9 @@ export async function signIn(google: GoogleEndpoints, { fetch, open, signal }: {
 }
 
 async function ask(google: GoogleEndpoints, fetch: Fetch, form: Record<string, string>): Promise<Record<string, unknown>> {
-  const request = { method: "POST", body: new URLSearchParams({ client_id: google.clientId, ...form }), signal: AbortSignal.timeout(REQUEST_MS) };
+  const request = { method: "POST", body: new URLSearchParams({ client_id: google.clientId, ...(google.clientSecret && { client_secret: google.clientSecret }), ...form }), signal: AbortSignal.timeout(REQUEST_MS) };
   const response = await fetch(google.token, request).catch((error) => {
-    throw new StorageProblem(NO_CONNECTION, { cause: error });
+    throw connectionProblem(error);
   });
   const answer = await response.json().catch(() => ({}));
   if (response.ok) return answer;
