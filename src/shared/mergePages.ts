@@ -197,6 +197,12 @@ export function mergePages(a: PageFile, b: PageFile, base?: PageFile | null): Me
   return { page: isOld ? a : page, lost: sorted.flatMap(({ lost }) => (lost ? [lost as unknown as ExcalidrawElement] : [])) };
 }
 
+/** The page as it would be if the other side had won: `lost` in it instead of what's there now. */
+export function withLost(page: PageFile, lost: readonly ExcalidrawElement[]): PageFile {
+  const others = new Map(lost.map((shape) => [shape.id, shape]));
+  return { ...page, elements: page.elements.map((element) => others.get(element.id) ?? element) };
+}
+
 /** Gives a merged shape the version and nonce by which everything else tells whether it changed. */
 function finish({ shape, state, a, b }: Item): Shape {
   const { version } = state;

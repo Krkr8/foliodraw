@@ -5,8 +5,8 @@ import type { Vault } from "./vault";
 
 const GROUP_MS = 200;
 
-/** Reports paths that changed in the vault, except pages FolioDraw just saved itself. */
-export function watchVault(vault: Vault, onChange: (paths: string[]) => void): () => void {
+/** Reports paths that changed in the vault, except pages FolioDraw just saved itself. `onAny` hears of those too. */
+export function watchVault(vault: Vault, onChange: (paths: string[]) => void, onAny: (paths: string[]) => void = () => {}): () => void {
   /** Paths, and whether they appeared, went away or were renamed; otherwise only their content changed. */
   let changed = new Map<string, boolean>();
   let timer: NodeJS.Timeout | undefined;
@@ -20,6 +20,7 @@ export function watchVault(vault: Vault, onChange: (paths: string[]) => void): (
     timer = undefined;
     const entries = [...changed];
     changed = new Map();
+    if (!stopped) onAny(entries.map(([path]) => path));
     const skip = await Promise.all(entries.map(async ([path, moved]) => (await vault.wroteLast(path)) || (!moved && (await isFolder(path)))));
     const outside = entries.flatMap(([path], i) => (skip[i] ? [] : [path]));
     if (outside.length > 0 && !stopped) onChange(outside);

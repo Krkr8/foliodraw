@@ -1,8 +1,16 @@
 import { covers, joinCounts } from "./marks";
-import type { PageHead, Stamped } from "./types";
+import type { DocumentFile, PageHead, Stamped } from "./types";
 
 /** The same answer on every device, whichever of the two it saw first. */
-export const newest = <T>(a: Stamped<T>, b: Stamped<T>): Stamped<T> => (a.n !== b.n ? (a.n > b.n ? a : b) : a.d >= b.d ? a : b);
+export function newest<T>(a: Stamped<T>, b: Stamped<T>): Stamped<T> {
+  if (a.n !== b.n) return a.n > b.n ? a : b;
+  if (a.d !== b.d) return a.d > b.d ? a : b;
+  // Two devices can each work out something that's nobody's change, and know different things while they do.
+  return JSON.stringify(a.v) <= JSON.stringify(b.v) ? a : b;
+}
+
+type Notebook = NonNullable<DocumentFile["notebook"]>;
+export const mergeNotebook = (a: Notebook, b: Notebook): Notebook => ({ side: newest(a.side, b.side), paper: newest(a.paper, b.paper), size: newest(a.size, b.size) });
 
 /**
  * Takes the newest of each detail. Both are heads of the same page. If one side
