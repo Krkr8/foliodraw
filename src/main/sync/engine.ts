@@ -103,7 +103,7 @@ const watched = (storage: Storage, use: () => void): Storage => {
   };
 };
 
-/** The file this device wrote isn't the one that's there. */
+/** The file this device wrote isn't the one that's there, or it doesn't know. */
 class SharedId extends Error {}
 
 /** A document while it's being synced. */
@@ -228,6 +228,7 @@ class Engine implements Sync {
     } catch (error) {
       if (error instanceof SharedId) {
         this.isStopped = true;
+        await this.state.save().catch(() => {}); // so there are notes of another device for the new one, even if there were none
         this.options.copied?.(); // it waits for this to end
         return;
       }
@@ -470,23 +471,19 @@ class Round {
   private async lookThere(devices: { id: string; version: string }[]): Promise<void> {
     const { documents } = this.state;
     const others = devices.filter(({ id }) => id !== this.device);
-    // Notes are gone, and so are perhaps documents that only this device had uploaded.
-    const isSelfNews = this.state.isNew && devices.length > others.length;
-    await each(isSelfNews ? devices : others, 8, async ({ id, version }) => {
-      if (this.state.devices[id]?.version === version && id !== this.device) return;
+    await each(others, 8, async ({ id, version }) => {
+      if (this.state.devices[id]?.version === version) return;
       const bytes = await this.storage.read(`devices/${id}.json`);
       const file = bytes && readDevice(bytes, id);
       if (!file) return void this.missing.add(`devices/${id}.json`);
       this.state.devices[id] = { version, documents: file.documents };
     });
-    const news = this.news();
-    delete this.state.devices[this.device];
     const copies = new Map<string, Map<string, { copy: DocumentCopy; digest: string; isUntold: boolean }>>();
-    await each(news, 8, async ({ device, id, digest }) => {
+    await each(this.news(), 8, async ({ device, id, digest }) => {
       const key = `documents/${id}/${device}.json`;
       const bytes = await this.storage.read(key);
       const there = bytes ? digestOf(bytes) : "";
-      if (there !== digest && device !== this.device) this.missing.add(key);
+      if (there !== digest) this.missing.add(key);
       // It can also be newer than the list that names it. What it says is right in any case, though perhaps not the latest.
       if (!bytes || (there !== digest && documents[id]?.theirs[device] === there)) return;
       const copy = readCopy(bytes, id);

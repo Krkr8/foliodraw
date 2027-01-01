@@ -113,7 +113,7 @@ All devices must end up with the same page whatever order they sync in. This get
 
 **Deleted documents** leave the storage after 90 days: each device removes what it uploaded for them and counts that in the document's details. If someone who was away had written in such a document, it comes back, and whoever still has its files (in the vault or in the vault's trash) uploads them again. Deleted pages stay, so they can be brought back at any time.
 
-**Computers that aren't what they were.** Each vault on each computer has its own device id. At every look, a device checks that its own file in the storage is the one it uploaded. If it isn't, the vault was put back from a backup or copied to another computer: it stops before writing anything and goes on with a new id. What was changed in it since its last sync is counted again under the new id, so a deletion elsewhere can't win against it unseen.
+**Computers that aren't what they were.** Each vault on each computer has its own device id. At every look, a device checks that its own file in the storage is the one it uploaded. If it isn't, or the device has no notes of what it uploaded, the vault was put back from a backup or copied to another computer: it stops before writing anything and goes on with a new id. What was changed in it since its last sync is counted again under the new id, so a deletion elsewhere can't win against it unseen.
 
 **Files that don't arrive.** A device that has looked for a file in vain for ten minutes lists it in its own copy of the document, and whoever has it uploads it again. After a day it no longer counts as waiting, since the computer it should come from most likely broke while uploading; it's still looked for every ten minutes.
 

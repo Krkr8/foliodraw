@@ -55,7 +55,7 @@ export interface Details {
 interface Saved {
   format: 1;
   device: string;
-  /** Everything there was at the first time is in here, this device's own earlier copies too. */
+  /** Everything there was at the first time is in here. */
   isComplete?: true;
   /** What was synced under another id that the vault had before, by document: the digests of its pages and lists. */
   before?: Record<string, string[]>;
@@ -141,7 +141,7 @@ export class SyncState {
     (this.saved.before![docId] ??= []).push(digest);
   }
 
-  /** This is the first time, or the notes were gone, and it hasn't been through everything since. */
+  /** This is the first time, and it hasn't been through everything since. */
   get isNew() {
     return !this.saved.isComplete;
   }
@@ -179,14 +179,18 @@ export class SyncState {
     delete this.saved.sending;
   }
 
-  /** Whether this device's file in the storage is the one it uploaded. `read` is only asked if it's another one than last time. */
+  /**
+   * Whether this device's file in the storage is the one it uploaded. Without
+   * notes nothing says so: the vault can be from before. `read` is only asked
+   * if it's another one than last time.
+   */
   async isOwn(version: string, read: () => Promise<Uint8Array | null>): Promise<boolean> {
     const { uploaded, sending, ownVersion } = this.saved;
+    if (!uploaded && !sending) return false;
     if (version === ownVersion) return true;
     const bytes = await read();
-    const digest = bytes ? digestOf(bytes) : undefined;
-    if (!uploaded && !sending) this.saved.uploaded = digest; // from before its notes were lost
-    else if (digest !== uploaded && digest !== sending) return false;
+    const digest = bytes && digestOf(bytes);
+    if (digest !== uploaded && digest !== sending) return false;
     if (digest === sending) this.sent();
     this.saved.ownVersion = version;
     return true;

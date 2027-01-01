@@ -62,6 +62,24 @@ describe("the place for syncing", () => {
     for (const path of all) expect(await shapesOn(b, path)).toEqual(["s1", "s2"]);
   });
 
+  it("can be turned off and on again, and the computer stays the same one", async () => {
+    const one = await folder("one");
+    const a = await computer("a");
+    const b = await world.device("bert", folderStorage(one));
+    const path = await a.vault.createDocument("", "Notes");
+    await a.holder.use(one);
+    await settle(a, b);
+    const { id } = a;
+    await a.holder.off();
+    await draw(as(a), path, { s1: {} });
+    await draw(b, path, { s2: {} });
+    await settle(b);
+    await a.holder.use(one);
+    await settle(a, b);
+    expect(a.id).toBe(id);
+    for (const device of [as(a), b]) expect(await shapesOn(device, path)).toEqual(["s1", "s2"]);
+  });
+
   it("stays the old one if the new one can't be used", async () => {
     const [one, other] = [await folder("one"), await folder("other")];
     const a = await computer("a");

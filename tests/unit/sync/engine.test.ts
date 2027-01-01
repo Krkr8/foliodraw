@@ -17,6 +17,14 @@ beforeEach(async () => {
 });
 afterEach(() => world.remove());
 
+/** As the app does it for a computer that doesn't know what it uploaded. */
+async function renewed(id: string): Promise<Device> {
+  const old = await world.device(id, undefined, undefined, id.split("-")[0]);
+  await old.sync.now();
+  expect(old.isCopied).toBe(true);
+  return world.device(`${id}-2`, undefined, undefined, id.split("-")[0]);
+}
+
 const pdf = new TextEncoder().encode("%PDF-1.7 a small file");
 const size = { width: 794, height: 1123 };
 
@@ -480,10 +488,11 @@ describe("deleting a document", () => {
 
     it("comes back also on a computer that had lost its notes in between", async () => {
       await rm(join(a.root, ".foliodraw", "sync"), { recursive: true });
-      a = await world.device("anna");
+      a = await renewed("anna");
       await settle(a);
       await wait(91, a, b);
-      expect(await left()).toEqual([]);
+      // Nobody deletes what another one uploaded, and that's what it was before.
+      expect((await left()).filter((name) => !name.endsWith("/anna.json"))).toEqual([]);
       await draw(c, path, { fromC: {} });
       await settle(c, a, b);
       for (const device of [a, b, c]) {
@@ -578,11 +587,9 @@ describe("what can go wrong", () => {
     expect(b.sync.status.damaged).toBe(1);
     expect((await b.vault.open(path)).pages).toHaveLength(2);
     expect(await readFile(join(b.root, path, "pages", `${page}.json`), "utf8")).toBe(good);
-    // It forgets what it uploaded, or it would take the damaged one for another computer's.
-    await rm(join(a.root, ".foliodraw", "sync"), { recursive: true });
-    a = await world.device("anna");
     await draw(a, path, { s: {} }, page);
-    await settle(a, b);
+    await changeCopy(world.shared, "anna", page, await readFile(file, "utf8"));
+    await settle(b);
     expect(b.sync.status.damaged).toBe(0);
     expect(await seen(b)).toEqual(await seen(a));
   });
@@ -635,7 +642,7 @@ describe("what can go wrong", () => {
     const before = await seen(a);
     for (const name of [path, ".foliodraw"]) await rm(join(a.root, name), { recursive: true });
     const uploaded = await writtenAt(world.shared);
-    const again = await world.device("anna");
+    const again = await renewed("anna");
     await again.sync.now();
     expect(await seen(again)).toEqual(before);
     const now = await writtenAt(world.shared);
@@ -668,8 +675,9 @@ describe("what can go wrong", () => {
     for (const damage of [() => rm(join(a.root, ".foliodraw", "sync"), { recursive: true }), async () => {
       for (const name of await readdir(join(a.root, ".foliodraw", "sync"), { recursive: true })) if (name.endsWith(".json")) await writeFile(join(a.root, ".foliodraw", "sync", name), "{");
     }]) {
+      await a.sync.stop();
       await damage();
-      const again = await world.device("anna");
+      const again = (a = await renewed(a.id));
       await draw(again, path, { [`n${Math.random()}`]: {} });
       await settle(again, b);
       expect(await paths(b)).toEqual([path]);
@@ -894,21 +902,24 @@ it("takes over a file that comes days later", async () => {
 });
 
 describe("a device that isn't the only one with its id", () => {
-  it("isn't meant if it lost its notes and was cut off before its first word", async () => {
-    const { device: c } = await dying("devices/");
-    const path = await c.vault.createDocument("", "Notes");
-    await settle(c, a);
-    await c.sync.stop();
-    await rm(join(c.root, ".foliodraw", "sync"), { recursive: true });
-    const { device: again, last } = await dying("devices/");
-    await draw(again, path, { s1: {} });
-    last.isNear = true;
-    await again.sync.now();
-    expect(again.sync.status.state).toBe("problem");
-    last.isNear = false;
-    await settle(again, a);
-    expect(again.isCopied).toBeUndefined();
-    expect(await shapesOn(a, path)).toEqual(["s1"]);
+  it("may also be one without notes: nothing says what it has seen of its own files", async () => {
+    const path = await a.vault.createDocument("", "Notes");
+    await a.vault.idle();
+    await cp(a.root, join(world.root, "backup"), { recursive: true }); // from before its first sync
+    await draw(a, path, { s1: {} });
+    await settle(a, b);
+    await a.sync.stop();
+    const back = await world.device("anna", undefined, undefined, "backup");
+    await draw(back, path, { s2: {} });
+    const before = await contents(world.shared);
+    await back.sync.now();
+    expect(back.isCopied).toBe(true);
+    expect(await contents(world.shared)).toEqual(before);
+    await b.vault.trash(path);
+    await b.sync.now();
+    const again = await world.device("anna-2", undefined, undefined, "backup");
+    await settle(again, b);
+    expect(await shapesOn(b, path)).toEqual(["s1", "s2"]);
   });
 
   it("stops before it writes anything", async () => {

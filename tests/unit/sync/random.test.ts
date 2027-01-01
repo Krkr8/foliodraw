@@ -226,7 +226,8 @@ async function run(seed: number, world: World, google?: FakeGoogle) {
     do await settle(...devices);
     while (await renew());
     await settle(...devices);
-    if (broken) {
+    // Under an id that's gone, something can have been left half done too.
+    if (broken || devices.some(({ id }) => id.includes("-"))) {
       for (const days of [1 / 24, 2]) {
         for (const { id } of devices) world.ahead[id] = (world.ahead[id] ?? 0) + days;
         await settle(...devices);

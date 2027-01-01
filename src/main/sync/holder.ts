@@ -136,8 +136,6 @@ export class SyncHolder {
     if (folder === undefined && !token) throw new Error("Sign in to Google first.");
     const isKnown = await this.tryOut(folder, token, vault.deviceId);
     if (folder === undefined) await this.google.account.save(token);
-    const { sync: before } = this.settings.get();
-    const isSame = before?.vault === vault.root && (folder === undefined ? "drive" in before : "folder" in before && before.folder === folder);
     const stay = () => {
       if (this.vault !== vault) throw new Error("You opened another vault in the meantime. Turn sync on again.");
     };
@@ -145,8 +143,8 @@ export class SyncHolder {
     await this.sync?.stop();
     stay();
     try {
-      // What's noted belongs to another place, or to one that was emptied.
-      if (!isSame || !isKnown) await rm(join(vault.root, OWN_FOLDER, "sync"), { recursive: true, force: true });
+      // What's noted belongs to another place, or to one that was emptied. If this device has been there, sync finds out whether the notes fit.
+      if (!isKnown) await rm(join(vault.root, OWN_FOLDER, "sync"), { recursive: true, force: true });
       stay();
       this.settings.set({ sync: { vault: vault.root, ...(folder === undefined ? { drive: true } : { folder }) } });
     } catch (error) {
