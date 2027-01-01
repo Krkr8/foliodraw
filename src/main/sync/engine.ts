@@ -333,7 +333,7 @@ class Round {
       summary.isOpen = true;
       if (summary.at !== null) again(summary.at);
       // Most likely it was renamed or deleted just now.
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") this.problem = explain(error, "your vault", summary.info.place.v.name);
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") this.problem = explain(error, "your vault", (summary.at === null ? summary.info.place.v : placeOf(summary.at)).name);
       return false;
     }
   }

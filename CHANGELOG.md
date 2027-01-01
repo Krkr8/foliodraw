@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.0
+
+The same documents on all your computers.
+
+- **Sync** through your own Google Drive, or through a folder that Syncthing, Nextcloud or Dropbox keeps the same. It's off until you turn it on under **Settings > Sync**. Google only lets FolioDraw see the files it made itself, and FolioDraw doesn't ask for your name or email address. [How it works](https://github.com/Krkr8/foliodraw/blob/main/docs/sync.md).
+- **Write on both, even offline.** If two computers changed the same page, everything drawn on either stays. If they changed the same thing, such as the color of one shape, one wins and the page's history has the other.
+- **Deleted shapes take up almost no space** after 90 days.
+
+Each computer that syncs needs FolioDraw 0.4 or later.
+
 ## 0.3.2
 
 - **Less memory with scanned PDFs.** A few seconds after you stop, FolioDraw gives back the pictures it no longer needs. With large scans on Windows, it then needs about 400 MB instead of 830.

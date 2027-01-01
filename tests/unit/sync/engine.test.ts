@@ -729,6 +729,16 @@ describe("what goes wrong around it", () => {
     expect(b.sync.status.state).toBe("done");
   });
 
+  it("is told with the name a document has here, not the one it's about to get", async () => {
+    const path = await a.vault.createDocument("", "Old name");
+    await settle(a, b);
+    await a.vault.rename(path, "New name");
+    await a.sync.now();
+    b.vault.asOnDisk = () => Promise.reject(Object.assign(new Error("EBUSY: resource busy"), { code: "EBUSY" }));
+    await b.sync.now();
+    expect(b.sync.status.problem).toBe("FolioDraw can't change “Old name” right now. Maybe another program has it open.");
+  });
+
   it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("may be one that can't be read", async () => {
     const [one, two] = [await a.vault.createDocument("", "One"), await a.vault.createDocument("", "Two")];
     await settle(a, b);
