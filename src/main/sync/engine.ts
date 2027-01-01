@@ -168,6 +168,7 @@ class Engine implements Sync {
   start({ quietMs = 5000, latestMs = 30_000, everyMs = 60_000 }: Timing = {}) {
     this.timing = { quietMs, latestMs, everyMs };
     this.stopWatching = this.real.watch?.(() => this.within(Math.min(quietMs, STORAGE_QUIET_MS))) ?? this.stopWatching;
+    this.tell({ state: "syncing" });
     this.within(0);
   }
 
@@ -203,6 +204,7 @@ class Engine implements Sync {
 
   private tell(changes: Partial<SyncStatus>) {
     const status = { ...this.status, ...changes };
+    if (status.state !== "syncing" && !changes.needsSignIn) delete status.needsSignIn;
     if (JSON.stringify(status) === JSON.stringify(this.status)) return;
     this.status = status;
     this.options.onStatus?.(status);
@@ -225,7 +227,7 @@ class Engine implements Sync {
       if (isAll) this.lookedAt = 0;
       this.failures++;
       await this.state.save().catch(() => {});
-      this.tell({ state: "problem", problem: error instanceof StorageProblem ? error.message : explain(error, "your vault") });
+      this.tell({ state: "problem", problem: error instanceof StorageProblem ? error.message : explain(error, "your vault"), ...(error instanceof StorageProblem && error.needsSignIn && { needsSignIn: true }) });
     }
   }
 }

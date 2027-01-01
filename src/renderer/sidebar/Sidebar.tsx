@@ -219,7 +219,7 @@ export function Sidebar({ vaultName, nodes, openPath, openKey, onOpen, onChanged
         <button aria-label="Import PDF" title="Import PDF…" onClick={() => choosePdfs("")}>
           <ImportPdfIcon />
         </button>
-        {sync.folder && (
+        {sync.way && (
           <button className="sync-sign" data-state={sync.status.state} aria-label={`Sync: ${describe(sync.status)}`} title={`Sync: ${describe(sync.status)}`} onClick={onSettings}>
             <SyncIcon />
           </button>

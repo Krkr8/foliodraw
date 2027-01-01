@@ -2,9 +2,13 @@ import { mkdir, readdir, readFile, rename, rm } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { expect, it } from "vitest";
 import { folderStorage } from "../../../src/main/sync/folderStorage";
+import { driveStorage } from "../../../src/main/sync/driveStorage";
+import { Access } from "../../../src/main/sync/google";
 import type { Storage } from "../../../src/main/sync/storage";
 import { parsePage } from "../../../src/shared/checkPage";
 import { random, visible } from "../merging";
+import type { FakeGoogle, Fault } from "./google";
+import { startGoogle } from "./startGoogle";
 import { draw, paths, seen, settle, World, writtenAt, type Device } from "./devices";
 
 /** After a change to sync, run more of them: `SEEDS=200 npx vitest run tests/unit/sync/random`. */
@@ -14,12 +18,14 @@ const FIRST = Number(process.env.SEED ?? 1);
 const NAMES = ["Notes", "notes", "Lecture", "محاضرة"];
 const FOLDERS = ["", "Uni", "uni", "Uni/Physics", "Home"];
 
-async function run(seed: number, world: World) {
+async function run(seed: number, world: World, google?: FakeGoogle) {
   const { next, below, of } = random(seed);
+  // Google has moods of its own, and they don't change what the devices do.
+  const moods = random(-seed);
   /** The connection of each device breaks after this many steps. */
   const left: Record<string, number> = {};
   const storage = (id: string): Storage => {
-    const real = folderStorage(world.shared);
+    const real = google ? driveStorage(google.endpoints, new Access(google.endpoints, () => google.newToken(), fetch), { fetch, wait: async () => {} }) : folderStorage(world.shared);
     const step = async <T>(action: () => Promise<T>) => {
       if (left[id]!-- <= 0) throw new Error("the connection is gone");
       return action();
@@ -35,6 +41,11 @@ async function run(seed: number, world: World) {
   const devices: Device[] = [];
   for (const id of ["anna", "bert", "cleo"]) devices.push(await world.device(id, storage(id)));
 
+  if (google) {
+    google.fault = () => (moods.next() < 0.03 ? moods.of<Fault>(["lost", "answer lost", { status: 503 }, { status: 429 }, "half an answer"]) : undefined);
+    google.expire();
+  }
+
   const drawn = new Set<string>();
   /** Shapes that someone deleted who could see them, by themselves or with everything around them. */
   const deleted = new Set<string>();
@@ -43,6 +54,7 @@ async function run(seed: number, world: World) {
 
   const steps = 25 + below(50);
   for (let i = 0; i < steps; i++) {
+    if (google) google.lag = moods.next() < 0.3 ? moods.below(10) : 0;
     const at = below(3);
     const device = devices[at]!;
     const { vault } = device;
@@ -64,7 +76,7 @@ async function run(seed: number, world: World) {
       left[device.id] = next() < 0.4 ? below(20) : Infinity;
       await device.sync.now();
       say(`sync, stops after ${left[device.id]}: ${device.sync.status.state} ${device.sync.status.problem ?? ""}`);
-      if (device.sync.status.state === "problem" && device.sync.status.problem !== "the connection is gone") throw new Error(device.sync.status.problem);
+      if (device.sync.status.state === "problem" && device.sync.status.problem !== "the connection is gone" && !google) throw new Error(device.sync.status.problem);
     } else if (what <= 9) {
       const { pages } = await vault.open(path);
       const page = of(pages).id;
@@ -155,12 +167,18 @@ async function run(seed: number, world: World) {
 
   try {
     for (const { id } of devices) left[id] = Infinity;
+    if (google) {
+      google.fault = () => undefined;
+      google.lag = 0;
+      await settle(...devices);
+    }
     await settle(...devices);
     await settle(...devices);
     for (const { sync } of devices) expect(sync.status).toEqual({ state: "done", waiting: 0, damaged: 0 });
-    const written = await writtenAt(world.shared);
+    const versions = () => google?.versions() ?? writtenAt(world.shared);
+    const written = await versions();
     await settle(...devices);
-    expect(await writtenAt(world.shared), "nothing more to say").toEqual(written);
+    expect(await versions(), "nothing more to say").toEqual(written);
     // On Windows, each device can have a folder with other capitals.
     const isLoose = await devices[0]!.vault.ignoresCapitals();
     const [first, ...others] = await Promise.all(devices.map(async (device) => Object.fromEntries(Object.entries(await seen(device)).map(([path, document]) => [isLoose ? path.toLowerCase() : path, document]))));
@@ -182,11 +200,12 @@ async function run(seed: number, world: World) {
   }
 }
 
-it(`ends with the same documents on three devices, ${SEEDS} times`, { timeout: 1_200_000 }, async () => {
+const WAYS = process.env.WAY ? [process.env.WAY] : ["a folder", "Google Drive"];
+it.each(WAYS)(`ends with the same documents on three devices, ${SEEDS} times, through %s`, { timeout: 1_200_000 }, async (way) => {
   for (let seed = FIRST; seed < FIRST + SEEDS; seed++) {
     const world = await World.create();
     try {
-      await run(seed, world);
+      await run(seed, world, way === "Google Drive" ? await startGoogle() : undefined);
     } catch (error) {
       throw new Error(`Seed ${seed}: ${(error as Error).message}`, { cause: error });
     } finally {

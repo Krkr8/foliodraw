@@ -89,6 +89,8 @@ const bridge: FolioBridge = {
   sync: {
     get: ask("sync:get"),
     preview: ask("sync:preview"),
+    signIn: ask("sync:sign-in"),
+    cancelSignIn: ask("sync:cancel-sign-in"),
     use: ask("sync:use"),
     off: ask("sync:off"),
     now: ask("sync:now"),

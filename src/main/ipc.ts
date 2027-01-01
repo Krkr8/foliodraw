@@ -111,7 +111,9 @@ export function registerIpc({ settings, library, updater, vaults, sync }: { sync
 
   handle("sync:get", () => sync.view());
   handle("sync:preview", (folder: string) => sync.preview(folder));
-  handle("sync:use", (folder: string) => sync.use(folder));
+  handle("sync:sign-in", () => sync.signIn());
+  handle("sync:cancel-sign-in", () => sync.cancelSignIn());
+  handle("sync:use", (folder?: string) => sync.use(folder));
   handle("sync:off", () => sync.off());
   handle("sync:now", () => sync.now());
 

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, Menu, shell } from "electron";
+import { app, BrowserWindow, ipcMain, Menu, net, shell } from "electron";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { APP_ORIGIN, registerAppScheme, serveApp } from "./appProtocol";
@@ -7,7 +7,10 @@ import { registerIpc } from "./ipc";
 import { LibraryStore } from "./library";
 import { removeFinished, stopPrinting } from "./pdf";
 import { deviceNumber, SettingsStore } from "./settings";
+import { Account } from "./sync/account";
+import { GOOGLE } from "./sync/google";
 import { SyncHolder } from "./sync/holder";
+import { systemSafe } from "./sync/safe";
 import { Updater } from "./update/updater";
 import { VaultHolder } from "./vault/holder";
 import { loadWindowState, saveWindowState } from "./windowState";
@@ -106,6 +109,13 @@ if (!app.requestSingleInstanceLock()) {
     const changed = (paths: string[]) => window?.webContents.send("vault:changed", paths);
     const sync = new SyncHolder(
       settings,
+      {
+        endpoints: process.env.FOLIODRAW_TEST && process.env.FOLIODRAW_GOOGLE ? JSON.parse(process.env.FOLIODRAW_GOOGLE) : GOOGLE,
+        account: new Account(join(app.getPath("userData"), "google.json"), systemSafe),
+        // Nothing of it belongs in the browser's own store.
+        fetch: (url, init) => net.fetch(url, { ...init, cache: "no-store", credentials: "omit" }),
+        open: (url) => void shell.openExternal(url),
+      },
       {
         changed,
         moved: (from, to) => void vaults.follow(from, to),

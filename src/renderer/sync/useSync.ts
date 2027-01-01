@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 import type { SyncStatus, SyncView } from "../../shared/sync";
 
-let view: SyncView = { folder: null, status: { state: "off", waiting: 0, damaged: 0 } };
+let view: SyncView = { way: null, canUseDrive: false, status: { state: "off", waiting: 0, damaged: 0 } };
 const listeners = new Set<() => void>();
 const set = (next: SyncView) => {
   view = next;
