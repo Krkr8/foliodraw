@@ -21,6 +21,10 @@ export interface Summary {
   theirs: Record<string, string>;
   /** Something of it isn't in the storage yet, or couldn't be taken over. */
   isOpen?: boolean;
+  /** Since when it's in the trash, as far as this device knows. */
+  trashedAt?: number;
+  /** It was there for so long that none of its files that this device uploaded are in the storage any more. */
+  isCleared?: true;
 }
 
 /** `[time, size, digest]`. A time of 0 means: look again. */
@@ -29,6 +33,7 @@ export type Known = [number, number, string];
 interface Theirs extends Listing {
   /** Pages that aren't in here yet. */
   open: string[];
+  cleared?: Counts;
 }
 
 /** The rest of it, only read when it's needed. */
@@ -37,6 +42,10 @@ export interface Details {
   files: Record<string, Known>;
   mine: Listing;
   theirs: Record<string, Theirs>;
+  /** What was taken out of the storage before `mine` was noted. */
+  cleared?: Counts;
+  /** What still has to be taken out, by key. */
+  toRemove?: string[];
 }
 
 interface Saved {
@@ -165,6 +174,10 @@ export class SyncState {
     if (!added.length) return;
     const shapes = { ...base.marks?.shapes, ...Object.fromEntries(added.flatMap(({ id }) => (page.marks?.shapes?.[id] ? [[id, page.marks.shapes[id]]] : []))) };
     await this.saveBase(docId, { ...page, elements: [...base.elements, ...added], marks: { ...base.marks, shapes } });
+  }
+
+  async removeBases(docId: string): Promise<void> {
+    await rm(join(this.dir, "base", docId), { recursive: true, force: true });
   }
 
   private baseFile(docId: string, pageId: string) {

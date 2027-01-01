@@ -29,7 +29,7 @@ import type {
   TreeNode,
   Version,
 } from "../../shared/types";
-import { FileChanged, renameWithRetry, writeAtomic } from "./atomicWrite";
+import { FileChanged, makeFolderIn, renameWithRetry, writeAtomic } from "./atomicWrite";
 import { History } from "./history";
 import { checkId, isId } from "./ids";
 import { BadName, checkName, DOCUMENT_ENDING, nameKey, usableName } from "./names";
@@ -508,8 +508,7 @@ export class Vault {
       const { document, pages } = await this.open(docPath);
       if (!document.notebook) throw new Error("That isn't a notebook");
       const { positions, moved } = positionsAfter(pages, after, sizes.length);
-      const assets = join(this.locate(docPath), "assets");
-      await mkdir(assets, { recursive: true });
+      const assets = await makeFolderIn(this.locate(docPath), "assets");
       const file = await this.keepPdf(assets, source);
       const others = await this.reposition(docPath, moved);
       const added = this.pagesOf(document, file, sizes, positions);
@@ -695,10 +694,7 @@ export class Vault {
     const ending = IMAGE_ENDINGS[mime];
     if (!ending) throw new Error("That kind of image isn't supported");
     if (await this.findAsset(docPath, fileId)) return;
-    const folder = join(this.locate(docPath), "assets");
-    await mkdir(folder).catch((error) => {
-      if (error.code !== "EEXIST") throw error;
-    });
+    const folder = await makeFolderIn(this.locate(docPath), "assets");
     await writeAtomic(join(folder, `${checkId(fileId)}.${ending}`), bytes);
   }
 
@@ -748,13 +744,14 @@ export class Vault {
     return to;
   }
 
-  /** Moves a document or folder to the vault's trash; nothing is deleted. */
-  async trash(path: string): Promise<void> {
+  /** Moves a document or folder to the vault's trash; nothing is deleted. Returns its folder there. */
+  async trash(path: string): Promise<string> {
     const from = this.locate(path);
     const to = join(this.root, OWN_FOLDER, "trash", new Date().toISOString().replace(/[:.]/g, "-"), path);
     await stat(from);
     await mkdir(dirname(to), { recursive: true });
     await renameWithRetry(from, to);
+    return to;
   }
 
   /** Where a document is in the vault's trash, for `takeBack`; the one deleted last, if there are several. */
@@ -778,7 +775,28 @@ export class Vault {
     await mkdir(this.locateFolder(folder), { recursive: true });
     const path = await this.freeFor(folder, name);
     await renameWithRetry(from, this.locate(path));
-    return path;
+    return this.asOnDisk(path);
+  }
+
+  /** Whether `Uni` and `uni` are the same folder in this vault, as on Windows. */
+  ignoresCapitals(): Promise<boolean> {
+    return (this.capitals ??= Promise.all([OWN_FOLDER, OWN_FOLDER.toUpperCase()].map((name) => stat(join(this.root, name)).then(({ ino }) => ino, () => null))).then(([own, other]) => {
+      if (own === null) this.capitals = undefined; // nothing to tell it by yet
+      return own !== null && own === other;
+    }));
+  }
+  private capitals: Promise<boolean> | undefined;
+
+  /** A path with the capitals its folders really have. */
+  async asOnDisk(path: string): Promise<string> {
+    if (!(await this.ignoresCapitals())) return path;
+    let found = "";
+    for (const part of path.split("/")) {
+      const names = await readdir(this.locateFolder(found)).catch(() => [] as string[]);
+      const name = names.includes(part) ? part : (names.find((name) => nameKey(name) === nameKey(part)) ?? part);
+      found = found ? `${found}/${name}` : name;
+    }
+    return found;
   }
 
   /** Whether something in its folder has this name, as Windows sees it. */

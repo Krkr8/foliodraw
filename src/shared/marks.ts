@@ -58,14 +58,42 @@ const PLACE = new Set(
 );
 const TEXT = new Set("text originalText fontSize fontFamily lineHeight autoResize width height".split(" "));
 
+/** What's left of a shape that was deleted long ago, besides its id and version. */
+const LASTING = new Set(["index", "customData"]);
+
+/** True for a shape that was deleted long ago. It can't be drawn any more. */
+export const isSlim = (shape: Pick<Shape, "isDeleted">) => shape.isDeleted && (shape as Shape).x === undefined;
+
+/** What has to stay of a deleted shape. Its notes in `state` get shorter too. */
+export function slim(shape: Shape, state: State): Shape {
+  const { id, type, version, versionNonce, isDeleted, index, updated } = shape;
+  const { cut, cutBy } = (shape.customData ?? {}) as { cut?: unknown; cutBy?: unknown };
+  const isCut = cut !== undefined || cutBy !== undefined;
+  for (const group of state.groups.keys()) if (!LASTING.has(group) || (group === "customData" && !isCut)) state.groups.delete(group);
+  return {
+    id,
+    type,
+    version,
+    versionNonce,
+    isDeleted,
+    index,
+    updated,
+    ...(isCut && { customData: shape.customData }),
+    // Without these, FolioDraw 0.3 takes the page for a damaged one.
+    ...(["freedraw", "line", "arrow"].includes(type) && { points: [] }),
+    ...(type === "text" && { text: "" }),
+  };
+}
+
 /** Which properties are one: `place`, `text`, or a property by itself. */
 const groupOf = (type: string, name: string) => (type === "text" && TEXT.has(name) ? "text" : PLACE.has(name) ? "place" : name);
 
 /** A shape's properties by group. */
 export function groupsOf(shape: Shape): Map<string, string[]> {
   const groups = new Map<string, string[]>();
+  const isSmall = isSlim(shape);
   for (const name of Object.keys(shape)) {
-    if (NOT_GROUPS.has(name) || shape[name] === undefined) continue;
+    if (NOT_GROUPS.has(name) || (isSmall && !LASTING.has(name)) || shape[name] === undefined) continue;
     const group = groupOf(shape.type, name);
     const names = groups.get(group);
     if (names) names.push(name);

@@ -1,7 +1,8 @@
 import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import { expect, it } from "vitest";
-import { updateMarks } from "../../src/shared/marks";
+import { isSlim, updateMarks, type Shape } from "../../src/shared/marks";
 import { mergePages } from "../../src/shared/mergePages";
+import { withoutOldShapes } from "../../src/shared/oldShapes";
 import { restoreVersion } from "../../src/shared/restoreVersion";
 import type { PageFile } from "../../src/shared/types";
 import { edit, get, label, page, random, shape, visible } from "./merging";
@@ -71,13 +72,14 @@ function run(seed: number) {
     else if (what === 11) change({ [id]: { boundElements: [...((get(device.page, id).boundElements as object[] | null) ?? []), { id: `n${ids + 1}`, type: "arrow" }] }, ...add({ type: "arrow", points: [[0, 0]], startBinding: { elementId: id }, endBinding: null }) });
     else if (what === 12) {
       // Undo of a deletion, or going back to an earlier version.
-      const gone = device.page.elements.filter(({ isDeleted, customData }) => isDeleted && !customData);
+      const gone = (device.page.elements as unknown as Shape[]).filter((shape) => shape.isDeleted && !shape.customData && !isSlim(shape));
       if (gone.length) change({ [of(gone).id]: { isDeleted: false } });
     } else if (what === 13 && next() < 0.2) {
       const old = of(device.earlier.slice(-10));
       for (const { id } of device.page.elements) if (!old.elements.some((element) => element.id === id && !element.isDeleted)) deleted.add(id);
       device.page = updateMarks(device.page, { ...device.page, elements: restoreVersion(device.page.elements, old.elements) as readonly ExcalidrawElement[] }, device.number);
-    } else if (next() < 0.5) device.page = mergePages(device.page, of(devices).page).page;
+    } else if (what === 14 && next() < 0.2) device.page = withoutOldShapes(device.page, Infinity);
+    else if (next() < 0.5) device.page = mergePages(device.page, of(devices).page).page;
   }
 
   const [a, b, c] = devices.map(({ page }) => page) as [PageFile, PageFile, PageFile];

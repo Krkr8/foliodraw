@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readdir, readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { checkHead, DamagedPage } from "../../shared/checkPage";
 import type { PageFile, PageHead } from "../../shared/types";
-import { writeAtomic } from "./atomicWrite";
+import { makeFolderIn, writeAtomic } from "./atomicWrite";
 import { isId } from "./ids";
 
 const FOLDER = "lists";
@@ -53,7 +53,7 @@ export class PageLists {
   /** Adds a list to a document's folder. Returns its file's name there and what's in it. */
   async write(document: string, docId: string, pages: PageHead[]): Promise<{ name: string; text: string }> {
     const list: ListFile = { format: 1, id: randomUUID(), docId, pages };
-    await mkdir(join(document, FOLDER), { recursive: true });
+    await makeFolderIn(document, FOLDER);
     const name = `${FOLDER}/${list.id}.json`;
     const text = JSON.stringify(list);
     await writeAtomic(join(document, name), text);

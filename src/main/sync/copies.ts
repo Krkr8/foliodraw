@@ -22,6 +22,8 @@ export interface Info {
   changes: Counts;
   /** The changes that whoever deleted it had seen. */
   seen: Counts;
+  /** How often each device took its files out of the storage because it was in the trash for so long. */
+  cleared?: Counts;
 }
 
 /** What a device has uploaded or knows to be in the storage, with digests. */
@@ -95,6 +97,7 @@ export function readCopy(bytes: Uint8Array, docId: string): DocumentCopy | null 
     isStamped(value.trashed, (v) => typeof v === "boolean") &&
     isCounts(value.changes) &&
     isCounts(value.seen) &&
+    (value.cleared === undefined || isCounts(value.cleared)) &&
     isListing(value.pages, isId) &&
     isListing(value.lists, isId) &&
     isListing(value.assets, isAssetName);
@@ -124,5 +127,6 @@ export function mergeInfo(a: Info, b: Info): Info {
     trashed: newest(a.trashed, b.trashed),
     changes: joinCounts(a.changes, b.changes),
     seen: joinCounts(a.seen, b.seen),
+    ...((a.cleared || b.cleared) && { cleared: joinCounts(a.cleared, b.cleared) }),
   });
 }

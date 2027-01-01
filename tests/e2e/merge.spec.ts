@@ -98,3 +98,34 @@ test("a page that was just written on can be deleted, and stays deleted", async 
   expect((await files.open(path)).pages.map(({ id }) => id)).not.toContain(pages[0]!.id);
   expect(await files.deletedPages(path)).toHaveLength(1);
 });
+
+test("what was deleted long ago takes no room, here and when it comes from another device", async () => {
+  const [vault, userData] = [await tempDir(), await tempDir()];
+  const files = new Vault(vault, "test-device");
+  const path = await files.createDocument("", "Test");
+  await writeFile(join(userData, "settings.json"), JSON.stringify({ vault, recent: [path] }));
+  const id = (await files.open(path)).pages[0]!.id;
+  const file = join(vault, path, "pages", `${id}.json`);
+  const read = async (): Promise<PageFile> => JSON.parse(await readFile(file, "utf8"));
+  const points = Array.from({ length: 500 }, (_, i) => [i, i % 9]);
+  const stroke = (id: string, index: string, days: number) => ({ id, index, type: "freedraw", x: 1, y: 1, width: 499, height: 8, points, pressures: [], simulatePressure: true, isDeleted: true, version: 9, versionNonce: 9, updated: Date.now() - days * 86_400_000 });
+  const start = await read();
+  await writeFile(file, JSON.stringify({ ...start, elements: [stroke("old", "a1", 100), stroke("recent", "a2", 80)] }));
+
+  const { page, close } = await launchApp({ userData });
+  await drawRectangle(page, 500, 300);
+  await expect.poll(async () => (await read()).elements.length).toBe(3);
+  const sizes = async () => Object.fromEntries((await read()).elements.map((shape) => [shape.type === "freedraw" ? shape.id : "new", JSON.stringify(shape).length]));
+  expect((await sizes()).old).toBeLessThan(200);
+  expect((await sizes()).recent).toBeGreaterThan(2000);
+
+  const { x: _x, ...rest } = stroke("elsewhere", "a3", 200);
+  const now = await read();
+  await writeFile(file, JSON.stringify({ ...now, elements: [...now.elements.map((shape) => (shape.type === "rectangle" ? { ...shape, x: 77, version: shape.version + 1 } : shape)), { ...rest, points: [] }] }));
+  await expect.poll(async () => (await visible(page)).map(({ x }) => x)).toEqual([77]);
+  expect(await page.evaluate(() => window.__excalidraw.getSceneElementsIncludingDeleted().map(({ id }) => id))).not.toEqual(expect.arrayContaining(["elsewhere"]));
+  await drawRectangle(page, 700, 500);
+  await expect.poll(async () => (await read()).elements.map(({ id }) => id)).toHaveLength(5);
+  expect((await read()).elements.find(({ id }) => id === "elsewhere")).toMatchObject({ isDeleted: true, points: [], version: 9 });
+  await close();
+});

@@ -1,5 +1,5 @@
 import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
-import { covers, groupsOf, isNewer, isSameStamp, joinCounts, laterStamp, readMarks, shapesOf, stampOf, withMarks, writeMarks, type Shape, type ShapeMarks, type Stamp, type State } from "./marks";
+import { covers, groupsOf, isNewer, isSameStamp, isSlim, joinCounts, laterStamp, readMarks, shapesOf, slim, stampOf, withMarks, writeMarks, type Shape, type ShapeMarks, type Stamp, type State } from "./marks";
 import { inOrder } from "./orderKeys";
 import { mergeHeads } from "./stamped";
 import type { PageFile } from "./types";
@@ -65,7 +65,8 @@ function mergeShape(a: Shape, b: Shape, inA: State, inB: State, base: State | nu
     }
   };
   /** Its other properties wouldn't fit another kind of shape. */
-  const whole = a.type === b.type ? null : isNewer([a.version, a.versionNonce], [b.version, b.versionNonce]) ? a : b;
+  const isSmall = isSlim(a) !== isSlim(b);
+  const whole = a.type === b.type ? null : isSmall ? (isSlim(a) ? b : a) : isNewer([a.version, a.versionNonce], [b.version, b.versionNonce]) ? a : b;
   const state: State = {
     version: Math.max(inA.version, inB.version),
     base: laterStamp(inA.base, inB.base),
@@ -94,6 +95,11 @@ function mergeShape(a: Shape, b: Shape, inA: State, inB: State, base: State | nu
     take(lost, fromB === !!isDisputed ? a : b, group);
   }
   if (whole) Object.assign(shape, { type: whole.type });
+  if (isSmall) {
+    // The other one is only needed if it's still there, or was deleted later.
+    const [small, full] = isSlim(a) ? [a, b] : [b, a];
+    return { shape: !isAlive(state) && small.version >= full.version ? slim(shape, state) : shape, state, a, b };
+  }
   return { shape, state, a, b, isReplaced, ...(isLost && { lost }) };
 }
 
@@ -147,7 +153,7 @@ export function mergePages(a: PageFile, b: PageFile, base?: PageFile | null): Me
     other.delete(shape.id);
     const [mark, theirMark] = [marksA.get(shape.id), marksB.get(shape.id)];
     const state = readMarks(shape, mark);
-    if (!theirs || (theirs.version === shape.version && theirs.versionNonce === shape.versionNonce && theirs.index === shape.index && isSame(mark, theirMark))) {
+    if (!theirs || (theirs.version === shape.version && theirs.versionNonce === shape.versionNonce && theirs.index === shape.index && isSlim(theirs) === isSlim(shape) && isSame(mark, theirMark))) {
       items.set(shape.id, { shape, state, a: shape, b: theirs });
       continue;
     }
@@ -175,6 +181,7 @@ export function mergePages(a: PageFile, b: PageFile, base?: PageFile | null): Me
   }
   const bound = boundTo(items.values());
   for (const [id, item] of items) {
+    if (isSlim(item.shape)) continue;
     const isEmpty = (side?: Shape) => !!side && !side.boundElements;
     change(item, { boundElements: bound.get(id) ?? (isEmpty(item.a) || isEmpty(item.b) ? null : []) });
   }

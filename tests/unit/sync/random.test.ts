@@ -5,7 +5,7 @@ import { folderStorage } from "../../../src/main/sync/folderStorage";
 import type { Storage } from "../../../src/main/sync/storage";
 import { parsePage } from "../../../src/shared/checkPage";
 import { random, visible } from "../merging";
-import { draw, paths, seen, settle, World, type Device } from "./devices";
+import { draw, paths, seen, settle, World, writtenAt, type Device } from "./devices";
 
 /** After a change to sync, run more of them: `SEEDS=200 npx vitest run tests/unit/sync/random`. */
 const SEEDS = Number(process.env.SEEDS ?? 15);
@@ -47,7 +47,7 @@ async function run(seed: number, world: World) {
     const device = devices[at]!;
     const { vault } = device;
     const all = await paths(device);
-    const what = below(all.length ? 27 : 2);
+    const what = below(all.length ? 28 : 2);
     const path = all.length ? of(all) : "";
     const say = (text: string) => void log.push(`${device.id}: ${text}`);
     const shapesIn = async (path: string) => {
@@ -71,7 +71,9 @@ async function run(seed: number, world: World) {
       const shown = visible((await vault.readPage(path, page)).page);
       const id = `s${++count}`;
       drawn.add(id);
-      await draw(device, path, { [id]: {}, ...(shown.length && next() < 0.5 && { [of(shown)]: { strokeColor: of(["red", "blue"]), x: below(100) } }) }, page);
+      const isImage = next() < 0.2 && !process.env.NOIMG;
+      if (isImage) await vault.addAsset(path, id, "image/png", new TextEncoder().encode(id));
+      await draw(device, path, { [id]: isImage ? { type: "image", fileId: id } : {}, ...(shown.length && next() < 0.5 && { [of(shown)]: { strokeColor: of(["red", "blue"]), x: below(100) } }) }, page);
       say(`draw ${id} in ${path} ${page.slice(0, 4)}`);
     } else if (what === 10) {
       const { pages } = await vault.open(path);
@@ -120,6 +122,10 @@ async function run(seed: number, world: World) {
     } else if (what === 22) {
       devices[at] = await world.device(device.id, storage(device.id));
       say("restart");
+    } else if (what === 27) {
+      // Long enough for whatever is in the trash to leave the storage.
+      world.ahead[device.id] = (world.ahead[device.id] ?? 0) + (process.env.NODAYS ? 0 : 100);
+      say("100 days");
     } else if (what >= 24) {
       // While it syncs, something else happens.
       left[device.id] = next() < 0.3 ? below(20) : Infinity;
@@ -152,8 +158,22 @@ async function run(seed: number, world: World) {
     await settle(...devices);
     await settle(...devices);
     for (const { sync } of devices) expect(sync.status).toEqual({ state: "done", waiting: 0, damaged: 0 });
-    const [first, ...others] = await Promise.all(devices.map(seen));
+    const written = await writtenAt(world.shared);
+    await settle(...devices);
+    expect(await writtenAt(world.shared), "nothing more to say").toEqual(written);
+    // On Windows, each device can have a folder with other capitals.
+    const isLoose = await devices[0]!.vault.ignoresCapitals();
+    const [first, ...others] = await Promise.all(devices.map(async (device) => Object.fromEntries(Object.entries(await seen(device)).map(([path, document]) => [isLoose ? path.toLowerCase() : path, document]))));
     for (const other of others) expect(other, "the same everywhere").toEqual(first);
+    for (const { vault, id } of devices) {
+      for (const path of await paths({ vault } as Device)) {
+        for (const page of (await vault.open(path)).pages) {
+          for (const shape of (await vault.readPage(path, page.id)).page.elements) {
+            if (!shape.isDeleted && shape.type === "image") expect(new TextDecoder().decode((await vault.readAsset(path, shape.fileId!)).bytes), `an image on ${id}`).toBe(shape.fileId);
+          }
+        }
+      }
+    }
     const there = new Set(Object.values(first as Record<string, { pages: Parameters<typeof visible>[0][] }>).flatMap(({ pages }) => pages.flatMap(visible)));
     expect([...drawn].filter((id) => !there.has(id) && !deleted.has(id)), "nothing lost").toEqual([]);
   } catch (error) {

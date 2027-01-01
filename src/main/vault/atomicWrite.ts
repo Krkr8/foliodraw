@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { renameSync } from "node:fs";
-import { chmod, copyFile, open, rm } from "node:fs/promises";
+import { chmod, copyFile, mkdir, open, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 
@@ -89,4 +89,13 @@ async function replace(path: string, write: (temp: string) => Promise<void>, may
     await rm(temp, { force: true });
     throw error;
   }
+}
+
+/** Makes a folder in a document, unless it's there. Fails if the document was moved or deleted: making that again would leave an empty one in its place. */
+export async function makeFolderIn(document: string, name: string): Promise<string> {
+  const folder = join(document, name);
+  await mkdir(folder).catch((error) => {
+    if (error.code !== "EEXIST") throw error;
+  });
+  return folder;
 }

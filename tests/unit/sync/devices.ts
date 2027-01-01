@@ -26,6 +26,8 @@ export interface Device {
 
 export class World {
   readonly devices: Device[] = [];
+  /** How many days the clock of each device is ahead. */
+  readonly ahead: Record<string, number> = {};
   private constructor(readonly root: string) {}
 
   static async create(): Promise<World> {
@@ -42,7 +44,7 @@ export class World {
     await mkdir(this.shared, { recursive: true });
     const changed: string[] = [];
     const vault = new Vault(root, id);
-    const device = { id, root, vault, changed, sync: createSync(vault, storage ?? folderStorage(this.shared), id, { changed: (paths) => void changed.push(...paths), ...(onStatus && { onStatus }) }) };
+    const device = { id, root, vault, changed, sync: createSync(vault, storage ?? folderStorage(this.shared), id, { changed: (paths) => void changed.push(...paths), now: () => Date.now() + (this.ahead[id] ?? 0) * 86_400_000, ...(onStatus && { onStatus }) }) };
     this.devices.push(device);
     return device;
   }
