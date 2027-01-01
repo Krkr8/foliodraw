@@ -105,6 +105,7 @@ async function ask(google: GoogleEndpoints, fetch: Fetch, form: Record<string, s
   });
   const answer = await response.json().catch(() => ({}));
   if (response.ok) return answer;
+  if (response.status === 429 || response.status >= 500) throw new StorageProblem("Google is too busy right now. FolioDraw will try again soon.");
   if (answer.error !== "invalid_grant") throw new StorageProblem(`Google didn't let FolioDraw in (${answer.error ?? response.status}).`);
   throw signInAgain();
 }

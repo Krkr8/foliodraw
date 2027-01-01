@@ -225,14 +225,24 @@ it("gives up on a large file whose parts never arrive, and tries again later", a
 
 it("stops in the middle when it's closed", async () => {
   const { google } = await set();
+  const access = new Access(google.endpoints, () => google.newToken(), fetch);
+  await access.get();
   google.fault = () => ({ status: 503 });
-  const storage = driveStorage(google.endpoints, new Access(google.endpoints, () => google.newToken(), fetch), { fetch });
+  const storage = driveStorage(google.endpoints, access, { fetch });
+  const before = google.requests.length;
   const going = storage.write("devices/anna.json", bytes("1"));
-  await expect.poll(() => google.requests.length).toBeGreaterThan(0);
+  going.catch(() => {}); // it may end before anyone looks
+  await expect.poll(() => google.requests.length).toBeGreaterThan(before);
   const start = Date.now();
   storage.close!();
-  await expect(going).rejects.toThrow();
+  await expect(going).rejects.toThrow("Sync was turned off.");
   expect(Date.now() - start).toBeLessThan(500);
+});
+
+it("doesn't say that access is gone when Google is only busy", async () => {
+  const { google } = await set();
+  google.fault = () => ({ status: 503 });
+  await expect(new Access(google.endpoints, () => google.newToken(), fetch).get()).rejects.toThrow("Google is too busy right now. FolioDraw will try again soon.");
 });
 
 it("says so if the computer's clock is the reason", async () => {
